@@ -484,6 +484,9 @@ function toggleChatSearch() {
 }
 
 function openChat(chatObj) {
+function openChat(chatObj) {
+  window._chatOpenedAt = Date.now();
+  currentChat = chatObj;
   currentChat = chatObj;
   lastMsgsRenderKey = '';
   markChatRead(chatObj.id);
@@ -1507,3 +1510,11 @@ async function installPWA() {
     }
   }, 2000);
 })();
+['load', 'loadedmetadata'].forEach(ev => {
+  document.getElementById('messages').addEventListener(ev, () => {
+    if (Date.now() - (window._chatOpenedAt || 0) < 3000) {
+      const b = document.getElementById('messages');
+      b.scrollTop = b.scrollHeight;
+    }
+  }, true);
+});
