@@ -104,7 +104,7 @@ async function loadAllData() {
     const [uData, cData, mData, sData] = await Promise.all([
       sbFetch('bach_users?select=id,name,phone,phone10,bio,avatar,allow_phone,is_vip,updated_at&order=updated_at.desc&limit=120'),
       sbFetch('bach_channels?select=*&order=created_at.asc&limit=40'),
-      sbFetch('bach_messages?select=*&order=created_at.desc&limit=150'),
+      sbFetch('bach_messages?select=*&media_type=neq.call_signal&order=created_at.desc&limit=300'),
       sbFetch('bach_statuses?select=*&order=created_at.desc&limit=25')
     ]);
     if (Array.isArray(mData)) mData.reverse();
@@ -575,10 +575,13 @@ function renderMessages(forceScroll = false) {
     list.map(m => [m.id, m.text, m.media, m.edited, m.reactions, m._queued])
   );
   if (renderKey === lastMsgsRenderKey && !forceScroll) return;
-  const wasAtBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
+  const prevScrollTop = box.scrollTop;
+  const prevScrollHeight = box.scrollHeight;
+  const wasAtBottom = (prevScrollHeight - prevScrollTop - box.clientHeight) < 140;
   lastMsgsRenderKey = renderKey;
 
   let lastDateStr = '';
+  
   box.innerHTML = list.map(m => {
     const dateLabel = formatMsgDateLabel(m.created_at);
     let dateDividerHtml = '';
@@ -594,8 +597,17 @@ function renderMessages(forceScroll = false) {
     const senderCrown = (senderObj && senderObj.is_vip) ? ' 👑' : '';
 
     let mediaHtml = '';
-    if (m.media && !isSticker) {
+      if (m.media && !isSticker) {
       if (isCircle) {
+        const posterBlank = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+        mediaHtml = `<div class="circle-frame" onclick="toggleVideoCirclePlay(event, this)">
+          <video class="video-circle" src="${m.media}#t=0.1" poster="${posterBlank}" playsinline preload="metadata" onended="this.parentElement.querySelector('.circle-badge').textContent='▶️ Смотреть'"></video>
+          <div class="circle-badge">▶️ Смотреть</div></div>`;
+      } else if (m.media_type === 'image') {
+        mediaHtml = `<img class="msg-media" src="${m.media}" onclick="event.stopPropagation();openLightbox('${m.media}')">`;
+      } else if (m.media_type === 'video') {
+
+
         mediaHtml = `<div class="circle-frame" onclick="toggleVideoCirclePlay(event, this)">
           <video class="video-circle" src="${m.media}" playsinline preload="metadata" onended="this.parentElement.querySelector('.circle-badge').textContent='▶️ Смотреть'"></video>
           <div class="circle-badge">▶️ Смотреть</div></div>`;
@@ -675,8 +687,13 @@ function renderMessages(forceScroll = false) {
     </div>`;
   }).join('');
 
-  if (forceScroll || wasAtBottom) box.scrollTop = box.scrollHeight;
-}
+    if (forceScroll || wasAtBottom) {
+    box.scrollTop = box.scrollHeight;
+    requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+  } else {
+    box.scrollTop = prevScrollTop + (box.scrollHeight - prevScrollHeight);
+  }
+
 
 // --- ОТПРАВКА СООБЩЕНИЙ, ОТВЕТЫ И ПЕРЕСЫЛКА ---
 let replyingToMsg = null;
