@@ -1,4 +1,4 @@
-// --- ЖИВОЙ КАНАЛ СВЯЗИ (REALTIME) ---
+// --- 1. ЖИВОЙ КАНАЛ СВЯЗИ (REALTIME) ---
 function initRealtime() {
   if (sbClient) return;
   if (!window.supabase) { setTimeout(initRealtime, 300); return; }
@@ -48,7 +48,7 @@ function initRealtime() {
     const idx = messages.findIndex(x => x.id === m.id);
     if (idx !== -1) {
       messages.splice(idx, 1, m);
-      if (currentChat && currentChat.id === m.chat_id) renderMessages();
+      if (currentChat && currentChat.id === m.chat_id) renderMessages(false);
     }
   });
 
@@ -57,7 +57,7 @@ function initRealtime() {
     if (!oldM || !oldM.id) return;
     messages = messages.filter(x => x.id !== oldM.id);
     renderChatList(true);
-    if (currentChat) renderMessages();
+    if (currentChat) renderMessages(false);
   });
 
   realtimeChannel.on('broadcast', { event: 'call_signal' }, ({ payload }) => {
@@ -98,7 +98,7 @@ function sendTypingStatus(mode = 'text') {
   }).catch(() => {});
 }
 
-// --- БЫСТРАЯ ЗАГРУЗКА ДАННЫХ БЕЗ ЛАГОВ ---
+// --- 2. БЫСТРАЯ ЗАГРУЗКА ДАННЫХ ---
 async function loadAllData() {
   try {
     const [uData, cData, mData, sData] = await Promise.all([
@@ -127,11 +127,6 @@ async function loadAllData() {
       channels = Array.from(map.values());
     }
     if (Array.isArray(mData)) {
-      const freshSignals = mData.filter(m => isCallSignalMsg(m) && !knownMsgIds.has(m.id) && me && m.sender_id !== me.id && !isUserBlocked(m.sender_id) && m.chat_id && m.chat_id.includes(me.id) && Math.abs(Date.now() - (m.created_at || 0)) < 90000);
-      freshSignals.forEach(s => {
-        knownMsgIds.add(s.id);
-        try { handleIncomingSignalData(s.chat_id, JSON.parse(s.text)); } catch (e) {}
-      });
       const normalMsgs = mData.filter(m => !isCallSignalMsg(m) && m.media_type !== 'ref_bonus' && !isUserBlocked(m.sender_id));
       await decryptMessagesBatch(normalMsgs);
 
@@ -170,12 +165,12 @@ async function loadAllData() {
 
   renderStories();
   renderChatList();
-  if (currentChat) renderMessages();
+  if (currentChat) renderMessages(false);
   if (currentCommentsPostId) renderCommentsList();
 }
 
 
-// --- ПАПКИ ДЛЯ ЧАТОВ И ВКЛАДКИ ---
+// --- 3. ПАПКИ ДЛЯ ЧАТОВ И ВКЛАДКИ ---
 let customFolders = JSON.parse(localStorage.getItem('bach_custom_folders') || '[]');
 let pinnedChatIds = JSON.parse(localStorage.getItem('bach_pinned_chats') || '[]');
 let secretChatIds = JSON.parse(localStorage.getItem('bach_secret_chats') || '[]');
@@ -189,7 +184,9 @@ function saveCustomFolders() {
 function renderCustomFolderTabs() {
   const box = document.getElementById('custom-folders-tabs');
   if (!box) return;
-  box.innerHTML = customFolders.map(f => `<button class="tab ${activeTab === 'folder_' + f.id ? 'active' : ''}" onclick="setTab('folder_${f.id}', this)" oncontextmenu="deleteCustomFolder(event, '${f.id}')">📁 ${esc(f.name)}</button>`).join('');
+  box.innerHTML = customFolders.map(f =>
+    `<button class="tab ${activeTab === 'folder_' + f.id ? 'active' : ''}" onclick="setTab('folder_${f.id}', this)" oncontextmenu="deleteCustomFolder(event, '${f.id}')">📁 ${esc(f.name)}</button>`
+  ).join('');
 }
 
 function createCustomFolder() {
@@ -241,7 +238,7 @@ function setTab(tab, el) {
   renderChatList(true);
 }
 
-// --- 24-ЧАСОВЫЕ СТАТУСЫ (БЕЗ ЛИШНЕЙ ПЕРЕРИСОВКИ) ---
+// --- 4. 24-ЧАСОВЫЕ СТАТУСЫ ---
 let lastStoriesHash = '';
 let viewingStoryObj = null;
 
@@ -320,7 +317,8 @@ async function publishStory() {
   await sbFetch('bach_statuses', { method: 'POST', body: JSON.stringify(st) });
 }
 
-// --- СПИСОК ЧАТОВ БЕЗ МЕРЦАНИЯ ---
+
+// --- 5. СПИСОК ЧАТОВ БЕЗ МЕРЦАНИЯ ---
 function togglePinChat(e, chatId) {
   e.stopPropagation();
   if (pinnedChatIds.includes(chatId)) pinnedChatIds = pinnedChatIds.filter(id => id !== chatId);
@@ -371,7 +369,7 @@ function getAllChatItems(tabFilter = 'all', searchQ = '') {
       }
     });
   }
-   if (isCustomFolder) {
+  if (isCustomFolder) {
     const allowedIds = (activeFolderObj && Array.isArray(activeFolderObj.chatIds)) ? activeFolderObj.chatIds : [];
     items = items.filter(it => allowedIds.includes(it.id));
   }
@@ -432,7 +430,7 @@ function renderChatList(force = false) {
 }
 
 
-// --- ОТКРЫТИЕ ЧАТА И ОТРИСОВКА СООБЩЕНИЙ ---
+// --- 6. ОТКРЫТИЕ ЧАТА И ОТРИСОВКА СООБЩЕНИЙ ---
 let subscribedChannelIds = JSON.parse(localStorage.getItem('bach_sub_channels') || '["ch_blog","ch_general"]');
 let lastMsgsRenderKey = '';
 
@@ -581,7 +579,6 @@ function renderMessages(forceScroll = false) {
   lastMsgsRenderKey = renderKey;
 
   let lastDateStr = '';
-  
   box.innerHTML = list.map(m => {
     const dateLabel = formatMsgDateLabel(m.created_at);
     let dateDividerHtml = '';
@@ -597,19 +594,11 @@ function renderMessages(forceScroll = false) {
     const senderCrown = (senderObj && senderObj.is_vip) ? ' 👑' : '';
 
     let mediaHtml = '';
-      if (m.media && !isSticker) {
+    if (m.media && !isSticker) {
       if (isCircle) {
         const posterBlank = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
         mediaHtml = `<div class="circle-frame" onclick="toggleVideoCirclePlay(event, this)">
           <video class="video-circle" src="${m.media}#t=0.1" poster="${posterBlank}" playsinline preload="metadata" onended="this.parentElement.querySelector('.circle-badge').textContent='▶️ Смотреть'"></video>
-          <div class="circle-badge">▶️ Смотреть</div></div>`;
-      } else if (m.media_type === 'image') {
-        mediaHtml = `<img class="msg-media" src="${m.media}" onclick="event.stopPropagation();openLightbox('${m.media}')">`;
-      } else if (m.media_type === 'video') {
-
-
-        mediaHtml = `<div class="circle-frame" onclick="toggleVideoCirclePlay(event, this)">
-          <video class="video-circle" src="${m.media}" playsinline preload="metadata" onended="this.parentElement.querySelector('.circle-badge').textContent='▶️ Смотреть'"></video>
           <div class="circle-badge">▶️ Смотреть</div></div>`;
       } else if (m.media_type === 'image') {
         mediaHtml = `<img class="msg-media" src="${m.media}" onclick="event.stopPropagation();openLightbox('${m.media}')">`;
@@ -637,6 +626,7 @@ function renderMessages(forceScroll = false) {
       rawText = lines.join('\n');
       quoteHtml = `<div class="reply-quote"><div class="reply-quote-author">${esc(header)}</div></div>`;
     }
+
 
     const textHtml = rawText.startsWith('📍 Геопозиция:')
       ? `<a href="${esc(rawText.split(' ').pop())}" target="_blank" onclick="event.stopPropagation()" style="color:#38bdf8;text-decoration:underline;font-weight:600;">📍 Открыть точку на карте</a>`
@@ -687,15 +677,16 @@ function renderMessages(forceScroll = false) {
     </div>`;
   }).join('');
 
-    if (forceScroll || wasAtBottom) {
+  if (forceScroll || wasAtBottom) {
     box.scrollTop = box.scrollHeight;
     requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
   } else {
     box.scrollTop = prevScrollTop + (box.scrollHeight - prevScrollHeight);
   }
+}
 
 
-// --- ОТПРАВКА СООБЩЕНИЙ, ОТВЕТЫ И ПЕРЕСЫЛКА ---
+// --- 7. ОТПРАВКА СООБЩЕНИЙ, ОТВЕТЫ И ПЕРЕСЫЛКА ---
 let replyingToMsg = null;
 let forwardingMsgObj = null;
 let lastTypingSent = 0;
@@ -881,7 +872,8 @@ async function pushMessage(payload) {
   }
 }
 
-// --- ДЕЙСТВИЯ С СООБЩЕНИЯМИ, РЕАКЦИИ И ИГРЫ ---
+
+// --- 8. ДЕЙСТВИЯ С СООБЩЕНИЯМИ, РЕАКЦИИ, ИГРЫ И ОПРОСЫ ---
 let myReactedMap = JSON.parse(localStorage.getItem('bach_my_reacted') || '{}');
 
 function openMsgActions(msgId) {
@@ -1052,7 +1044,8 @@ async function votePoll(e, msgId, optIdx) {
   await sbFetch('bach_messages?id=eq.' + encodeURIComponent(msgId), { method: 'PATCH', body: JSON.stringify({ reactions: r }) });
 }
 
-// --- КОММЕНТАРИИ, ПОДАРКИ И BACH AI ---
+
+// --- 9. КОММЕНТАРИИ, ПОДАРКИ И BACH AI ---
 let currentCommentsPostId = null;
 
 function openPostComments(e, postId) {
@@ -1133,7 +1126,7 @@ function generateBachAiReply(userText) {
   return `🤖 Bach AI принял запрос: «${userText}».\n\nПопробуйте записать плавный видеокружочек 🎥 или сыграть с другом в крестики-нолики 🎮 прямо в чате!`;
 }
 
-// --- ИСЧЕЗАЮЩИЕ СООБЩЕНИЯ И ЭКСПОРТ ---
+// --- 10. ИСЧЕЗАЮЩИЕ СООБЩЕНИЯ И ЭКСПОРТ ---
 const TTL_STEPS = new Array(0, 15000, 60000, 3600000);
 const TTL_LABELS = { 0: '⏱️', 15000: '⏱️ 15с', 60000: '⏱️ 1м', 3600000: '⏱️ 1ч' };
 function getChatTtl(chatId) { return Number(localStorage.getItem('bach_ttl_' + chatId) || 0); }
@@ -1171,7 +1164,177 @@ function exportCurrentChatTxt() {
   a.click();
 }
 
-// --- НАСТРОЙКИ, VIP, PIN-КОД И ЗАПУСК ПРИЛОЖЕНИЯ ---
+
+// --- 11. ПРОФИЛИ, ЧЁРНЫЙ СПИСОК И ПОИСК ЛЮДЕЙ ---
+function toggleSecretChat() {
+  if (!currentChat || currentChat.type !== 'private') return;
+  if (secretChatIds.includes(currentChat.id)) {
+    secretChatIds = secretChatIds.filter(id => id !== currentChat.id);
+    alert('🔓 Чат возвращён в общий список.');
+  } else {
+    secretChatIds.push(currentChat.id);
+    closeChat();
+    alert('🕵️ Чат скрыт! Введите слово secret в поиске, чтобы открыть его.');
+  }
+  localStorage.setItem('bach_secret_chats', JSON.stringify(secretChatIds));
+  renderChatList(true);
+}
+
+function blockCurrentPeer() {
+  if (!currentChat || currentChat.type !== 'private' || !currentChat.peerId) return;
+  if (!confirm(`Добавить «${currentChat.title}» в чёрный список?`)) return;
+  if (!blockedUserIds.includes(currentChat.peerId)) {
+    blockedUserIds.push(currentChat.peerId);
+    localStorage.setItem('bach_blocked_users', JSON.stringify(blockedUserIds));
+  }
+  closeChat();
+  alert('Пользователь заблокирован 🚫');
+}
+
+function unblockUser(uid) {
+  blockedUserIds = blockedUserIds.filter(id => id !== uid);
+  localStorage.setItem('bach_blocked_users', JSON.stringify(blockedUserIds));
+  const blEl = document.getElementById('bl-count');
+  if (blEl) blEl.textContent = blockedUserIds.length;
+  openBlacklistModal();
+  renderChatList(true);
+}
+
+function openBlacklistModal() {
+  const box = document.getElementById('blacklist-items');
+  if (!blockedUserIds.length) {
+    box.innerHTML = '<p style="text-align:center;color:var(--muted);font-size:13px;padding:16px;">Чёрный список пуст</p>';
+  } else {
+    box.innerHTML = blockedUserIds.map(uid => {
+      const u = users.find(x => x.id === uid);
+      const name = u ? u.name : ('Пользователь ' + uid.slice(0, 6));
+      return `<div class="user-row"><div><div style="font-weight:600;">${esc(name)}</div></div>
+        <button class="btn-secondary" style="padding:6px 12px;font-size:12px;" onclick="unblockUser('${uid}')">Разблокировать</button></div>`;
+    }).join('');
+  }
+  openModal('blacklist-modal');
+}
+
+function clearCurrentChatHistory() {
+  if (!currentChat || !confirm('Скрыть все сообщения в этом чате у себя?')) return;
+  const ids = messages.filter(m => m.chat_id === currentChat.id).map(m => m.id);
+  hiddenMsgIds = Array.from(new Set(hiddenMsgIds.concat(ids)));
+  localStorage.setItem('bach_hidden_msgs', JSON.stringify(hiddenMsgIds));
+  closeModal('community-info-modal');
+  lastMsgsRenderKey = '';
+  renderMessages(true);
+  renderChatList(true);
+}
+
+async function deleteCurrentCommunity() {
+  if (!currentChat || !['group', 'channel'].includes(currentChat.type)) return;
+  if (!confirm(`Удалить «${currentChat.title}» для всех?`)) return;
+  const delId = currentChat.id;
+  channels = channels.filter(c => c.id !== delId);
+  closeModal('community-info-modal');
+  closeChat();
+  try { await sbFetch('bach_channels?id=eq.' + encodeURIComponent(delId), { method: 'DELETE' }); } catch (e) {}
+}
+
+function openPeerProfile() {
+  if (!currentChat || ['ai', 'saved'].includes(currentChat.type)) return;
+  if (['group', 'channel'].includes(currentChat.type)) {
+    const isGrp = currentChat.type === 'group';
+    document.getElementById('ci-head').textContent = isGrp ? 'О группе' : 'О канале';
+    document.getElementById('ci-avatar').textContent = isGrp ? '👥' : '📢';
+    document.getElementById('ci-title').textContent = currentChat.title;
+    document.getElementById('ci-meta').textContent = isGrp ? 'Групповой чат Bach' : `👥 ${getChannelSubCount(currentChat.id)} подписчиков`;
+    document.getElementById('ci-bio').textContent = currentChat.sub || '—';
+    renderFolderChipsInProfile('ci-folders-list', currentChat.id);
+    const isOwner = me && currentChat.ownerId === me.id;
+    document.getElementById('ci-delete-btn').classList.toggle('hidden', !isOwner);
+    openModal('community-info-modal');
+    return;
+  }
+  const peer = users.find(u => u.id === currentChat.peerId);
+  const name = (peer && peer.name) || currentChat.title;
+  const av = (peer && peer.avatar) || (currentChat.isImg ? currentChat.avatar : '');
+  document.getElementById('pp-avatar').innerHTML = av ? `<img src="${av}">` : esc((name || '🦋')[0]);
+  document.getElementById('pp-name').innerHTML = esc(name) + ((peer && peer.is_vip) ? '<span class="vip-badge">👑 VIP</span>' : '');
+  document.getElementById('pp-status').textContent = formatLastSeen(peer && peer.updated_at);
+  document.getElementById('pp-bio').textContent = (peer && peer.bio) || 'На связи в Bach 🦋';
+  renderFolderChipsInProfile('pp-folders-list', currentChat.id);
+  const phoneBox = document.getElementById('pp-phone-box');
+  if (peer && peer.allow_phone !== false && peer.phone) {
+    document.getElementById('pp-phone').textContent = peer.phone;
+    phoneBox.classList.remove('hidden');
+  } else phoneBox.classList.add('hidden');
+  openModal('peer-profile-modal');
+}
+
+function openNewChatModal() { document.getElementById('modal-user-search').value = ''; openModal('newchat-modal'); loadAllData(); renderDirectory(); }
+
+async function importPhonebook() {
+  if ('contacts' in navigator && 'ContactsManager' in window) {
+    try {
+      const picked = await navigator.contacts.select(['name', 'tel'], { multiple: true });
+      picked.forEach(c => {
+        const tel = (c.tel && c.tel[0]) || '';
+        if (tel) phonebookContacts.push({ name: (c.name && c.name[0]) || 'Контакт', phone: tel, phone10: normPhone10(tel) });
+      });
+      localStorage.setItem('bach_pb', JSON.stringify(phonebookContacts));
+      renderDirectory();
+    } catch (e) {}
+  } else {
+    const manual = prompt('Введите имя и номер (например: Анна +79001234567):');
+    if (manual) {
+      phonebookContacts.push({ name: manual.replace(/[+0-9\s()-]/g, '').trim() || 'Контакт', phone: manual, phone10: normPhone10(manual) });
+      localStorage.setItem('bach_pb', JSON.stringify(phonebookContacts));
+      renderDirectory();
+    }
+  }
+}
+
+function renderDirectory() {
+  const q = document.getElementById('modal-user-search').value.trim().toLowerCase();
+  const q10 = normPhone10(q);
+  const box = document.getElementById('directory-list');
+  box.innerHTML = '';
+  const list = users.filter(u => (!me || u.id !== me.id) && (!q || (u.name || '').toLowerCase().includes(q) || (q10.length >= 4 && u.allow_phone !== false && (u.phone10 || normPhone10(u.phone)).includes(q10))));
+  list.forEach(u => {
+    const row = document.createElement('div');
+    row.className = 'user-row';
+    row.innerHTML = `<div><div style="font-weight:600;">${esc(u.name)}</div><div style="font-size:12px;color:var(--muted);">${u.allow_phone !== false ? esc(u.phone || '') : 'Номер скрыт'}</div></div>`;
+    const btn = document.createElement('button');
+    btn.className = 'btn-primary'; btn.style.cssText = 'width:auto;padding:7px 14px;'; btn.textContent = 'Написать';
+    btn.onclick = () => startDirect(u);
+    row.appendChild(btn); box.appendChild(row);
+  });
+  if (!box.innerHTML) box.innerHTML = '<p style="text-align:center;color:var(--muted);font-size:13px;padding:16px;">Никого не найдено</p>';
+}
+
+function startDirect(u) {
+  closeModal('newchat-modal');
+  openChat({ id: getPrivateChatId(me.id, u.id), peerId: u.id, isVip: Boolean(u.is_vip), type: 'private', title: u.name, sub: u.bio || u.phone || 'Участник Bach', avatar: u.avatar || (u.name || '🦋')[0], isImg: !!u.avatar });
+}
+
+let newCommunityType = 'group';
+function selectCommunityType(t) {
+  newCommunityType = t;
+  document.getElementById('type-group-btn').className = t === 'group' ? 'btn-primary' : 'btn-secondary';
+  document.getElementById('type-channel-btn').className = t === 'channel' ? 'btn-primary' : 'btn-secondary';
+}
+
+async function createChannel() {
+  const title = document.getElementById('ch-title').value.trim();
+  const bio = document.getElementById('ch-bio').value.trim() || 'Сообщество в Bach';
+  if (!title) return alert('Введите название');
+  const ch = { id: (newCommunityType === 'group' ? 'grp_' : 'ch_') + Date.now(), title, bio, owner_id: me.id, created_at: Date.now() };
+  channels.push(ch);
+  document.getElementById('ch-title').value = '';
+  document.getElementById('ch-bio').value = '';
+  closeModal('channel-modal'); closeModal('newchat-modal');
+  renderChatList(true);
+  await sbFetch('bach_channels', { method: 'POST', body: JSON.stringify(ch) });
+}
+
+
+// --- 12. НАСТРОЙКИ, VIP, PIN-КОД И ЗАПУСК ПРИЛОЖЕНИЯ ---
 document.getElementById('set-avatar-input').addEventListener('change', async (e) => {
   if (e.target.files[0]) {
     tempSetAvatar = await fileToBase64(e.target.files[0], 200);
