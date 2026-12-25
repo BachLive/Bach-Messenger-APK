@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#140c1f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bach">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Bach Messenger</title>
+<link rel="stylesheet" href="style.css">
+<script>
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistrations().then(regs => {
+      regs.forEach(r => { if (r.active && r.active.scriptURL.endsWith('/sw.js')) r.unregister(); });
+    });
+  }
+  const osSdk = document.createElement('script');
+  osSdk.src = 'https://' + 'cdn.' + 'onesignal' + '.com/sdks/web/v16/OneSignalSDK.page.js';
+  osSdk.defer = true;
+  document.head.appendChild(osSdk);
+
+  window.OneSignalDeferred = window.OneSignalDeferred || [];
+  OneSignalDeferred.push(async function(OneSignal) {
+    try {
+      await OneSignal.init({
+        appId: "62440589-d1cf-4a73-8cf4-b8b1cc42708d",
+        serviceWorkerParam: { scope: "/bach/" },
+        serviceWorkerPath: "/bach/OneSignalSDKWorker.js"
+      });
+    } catch (e) {}
+  });
+
+  const sbSdk = document.createElement('script');
+  sbSdk.src = 'https://' + 'cdn.jsdelivr.net' + '/npm/@supabase/supabase-js@2';
+  document.head.appendChild(sbSdk);
+</script>
+</head>
+<body>
+
+<!-- ЭКРАН АВТОРИЗАЦИИ И РЕГИСТРАЦИИ -->
+<div id="auth-screen" class="hidden">
+  <div class="auth-card">
+    <div class="logo-wrap"><img src="icon-192.png" onerror="this.remove();this.parentNode.textContent='🦋'" alt="Bach"></div>
+    <div id="auth-step-1">
+      <h1>Вход в Bach</h1>
+      <p>Укажите Email, имя и телефон — мы отправим код подтверждения</p>
+      <div class="avatar-picker">
+        <div class="avatar-preview" id="auth-avatar-prev">🦋</div>
+        <label class="btn-secondary" style="cursor:pointer;">📷 Выбрать фото<input type="file" id="auth-avatar-input" accept="image/*" class="hidden"></label>
+      </div>
+      <div class="field"><label>Ваш Email *</label><input type="email" id="auth-email" placeholder="name@mail.ru"></div>
+      <div class="field"><label>Имя или @никнейм *</label><input type="text" id="auth-name" placeholder="Мария"></div>
+      <div class="field"><label>Телефон *</label><input type="tel" id="auth-phone" placeholder="+7 900 000-00-00"></div>
+      <div class="field"><label>О себе</label><input type="text" id="auth-bio" placeholder="На связи в Bach 🦋"></div>
+      <label class="consent-box">
+        <input type="checkbox" id="auth-consent" checked>
+        <span>Я принимаю условия <a href="#" onclick="event.preventDefault();openModal('privacy-modal')" style="color:#f472b6;text-decoration:underline;">Политики конфиденциальности</a> и даю согласие на обработку персональных данных (152-ФЗ).</span>
+      </label>
+      <button class="btn-primary" id="auth-send-link">Получить код для входа</button>
+    </div>
+    <div id="auth-step-2" class="hidden">
+      <h1>Введите код из письма</h1>
+      <p id="auth-sent-label">Мы отправили код подтверждения на почту.</p>
+      <input type="text" id="otp-code-box" maxlength="8" inputmode="numeric" placeholder="00000000" style="text-align:center;font-size:22px;letter-spacing:5px;margin-bottom:12px;" onkeydown="if(event.key==='Enter')confirmEmailOtp()">
+      <button class="btn-primary" id="btn-confirm-otp" onclick="confirmEmailOtp()">Войти по коду</button>
+      <button class="btn-secondary" style="width:100%;margin-top:8px;" onclick="resendEmailOtp()">Отправить код повторно</button>
+      <button class="btn-secondary" style="width:100%;margin-top:8px;" onclick="backToStep1()">Назад</button>
+    </div>
+  </div>
+</div>
+
+<!-- ГЛАВНЫЙ ЭКРАН ЧАТОВ -->
+<header>
+  <div class="brand">
+    <div class="brand-icon"><img src="icon-192.png" onerror="this.remove();this.parentNode.textContent='🦋'" alt="Bach"></div>
+    <span>Bach</span>
+  </div>
+  <div class="header-actions">
+    <button class="icon-btn" onclick="openNewChatModal()">🔍 + Чат</button>
+    <button class="icon-btn" onclick="openSettingsModal()">⚙️</button>
+  </div>
+</header>
+<div id="offline-banner" class="offline-banner hidden">📡 Нет соединения — сообщения сохраняются в очередь (<span id="offline-queue-count">0</span>)</div>
+<div id="install-banner" class="hidden" style="background:linear-gradient(135deg,rgba(236,72,153,0.22),rgba(139,92,246,0.22));border-bottom:1px solid var(--border);padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;">
+  <div style="font-size:13px;" id="install-banner-text"><strong>📲 Установить Bach</strong><br><span style="color:var(--muted);font-size:11px;">Работает как приложение без браузера</span></div>
+  <div style="display:flex;gap:6px;">
+    <button class="btn-primary" id="install-banner-btn" style="width:auto;padding:7px 14px;font-size:12px;" onclick="installPWA()">Установить</button>
+    <button onclick="document.getElementById('install-banner').classList.add('hidden')" style="color:var(--muted);padding:4px 8px;">✕</button>
+  </div>
+</div>
+<div class="stories-bar" id="stories-bar"></div>
+<div class="search-wrap"><input type="text" id="global-search" placeholder="Поиск чатов, номеров или слово secret..." oninput="renderChatList(true)"></div>
+<div class="tabs" id="main-tabs-bar">
+  <button class="tab active" onclick="setTab('all', this)">Все</button>
+  <button class="tab" onclick="setTab('unread', this)">Непрочитанные</button>
+  <button class="tab" onclick="setTab('private', this)">Личные</button>
+  <button class="tab" onclick="setTab('groups', this)">Группы</button>
+  <button class="tab" onclick="setTab('channels', this)">Каналы</button>
+  <span id="custom-folders-tabs" style="display:contents;"></span>
+  <button class="folder-add-btn" onclick="createCustomFolder()" title="Создать папку для чатов">📁 + Папка</button>
+</div>
+<div id="chat-list"></div>
+
+
+<!-- ЭКРАН ПЕРЕПИСКИ -->
+<div id="chat-view" class="hidden">
+  <header>
+    <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+      <button class="icon-btn" onclick="closeChat()">←</button>
+      <div onclick="openPeerProfile()" style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;cursor:pointer;">
+        <div class="chat-avatar" id="cv-avatar" style="width:38px;height:38px;font-size:15px;">🦋</div>
+        <div style="min-width:0;flex:1;">
+          <div id="cv-title" style="font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Чат</div>
+          <div id="cv-sub" style="font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">в сети</div>
+        </div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button id="btn-disappear" class="icon-btn hidden" title="Исчезающие сообщения" onclick="cycleDisappearTimer()">⏱️</button>
+      <button id="btn-ai-summary" class="icon-btn hidden" title="Краткий пересказ" onclick="summarizeChatAI()">✨ Суть</button>
+      <button class="icon-btn" title="Поиск по чату" onclick="toggleChatSearch()">🔍</button>
+      <button id="btn-sub-channel" class="btn-primary hidden" style="width:auto;padding:7px 10px;font-size:12px;" onclick="toggleChannelSubscribe()">➕ Подписаться</button>
+      <div id="cv-call-actions" class="header-actions hidden">
+        <button class="icon-btn" title="Аудиозвонок" onclick="startCall(false)">📞</button>
+        <button class="icon-btn" title="Видеозвонок" onclick="startCall(true)">📹</button>
+      </div>
+    </div>
+  </header>
+  <div id="chat-search-bar" class="pinned-bar hidden" style="gap:8px;">
+    <input type="text" id="chat-search-input" placeholder="Поиск по сообщениям..." style="padding:7px 12px;font-size:13px;" oninput="renderMessages(true)">
+    <button onclick="toggleChatSearch()" style="font-size:14px;color:#ec4899;padding:4px 8px;">✕</button>
+  </div>
+  <div id="pinned-bar" class="pinned-bar hidden" style="cursor:pointer;" onclick="scrollToPinnedMsg()">
+    <span id="pinned-text">📌 Закреплённое сообщение</span>
+    <button onclick="event.stopPropagation();unpinMsg()" style="font-size:12px;color:#ec4899;padding:2px 6px;">✕</button>
+  </div>
+  <div id="messages"></div>
+
+  <div id="sticker-drawer" class="sticker-drawer hidden">
+    <div class="sticker-tabs">
+      <button class="sticker-tab active" onclick="selectStickerPack('emoji', this)">😀 Эмодзи</button>
+      <button class="sticker-tab" onclick="selectStickerPack('my', this)">🌟 Мои</button>
+      <button class="sticker-tab" style="color:#fbbf24;" onclick="selectStickerPack('vip', this)">👑 VIP</button>
+      <button class="sticker-tab" onclick="selectStickerPack('bach', this)">🦋 Bach</button>
+      <button class="sticker-tab" onclick="selectStickerPack('love', this)">💖 Любовь</button>
+      <button class="sticker-tab" onclick="selectStickerPack('fun', this)">🎉 Праздник</button>
+      <button class="sticker-tab" onclick="selectStickerPack('pets', this)">🐾 Зверята</button>
+      <button class="sticker-tab" onclick="selectStickerPack('magic', this)">✨ Магия</button>
+    </div>
+    <input type="file" id="custom-sticker-input" accept="image/*" class="hidden" onchange="createStickerFromPhoto(event)">
+    <div class="sticker-grid" id="sticker-grid"></div>
+  </div>
+
+  <div id="reply-bar" class="reply-preview-bar hidden">
+    <div style="min-width:0;flex:1;">
+      <div style="color:#f472b6;font-weight:700;" id="reply-bar-name">Ответ</div>
+      <div style="color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="reply-bar-text"></div>
+    </div>
+    <button onclick="cancelReply()" style="font-size:16px;padding:0 6px;">✕</button>
+  </div>
+
+  <div class="composer">
+    <button onclick="toggleStickers()" style="font-size:19px;" title="Стикеры">🦋</button>
+    <label style="font-size:18px;cursor:pointer;" title="Фото, видео или файл">📎<input type="file" id="file-input" accept="image/*,video/*,audio/*,*/*" class="hidden" onchange="handleFileUpload(event)"></label>
+    <button onclick="openModal('games-modal')" style="font-size:18px;" title="Мини-игры в чате">🎮</button>
+    <button onclick="openModal('poll-modal')" style="font-size:18px;" title="Опрос">📊</button>
+    <button id="btn-schedule" class="hidden" onclick="scheduleCurrentText()" style="font-size:18px;" title="Отложить отправку">⏰</button>
+    <input type="text" id="msg-input" placeholder="Сообщение..." oninput="onComposerInput()" onkeydown="if(event.key==='Enter')handleSendOrVoice()">
+    <div id="rec-bar" class="rec-bar hidden">
+      <span>🔴 Запись <strong id="rec-timer">00:00</strong></span>
+      <button onclick="cancelVoiceRec()" style="color:#fff;font-weight:600;">Отмена</button>
+    </div>
+    <button id="btn-rec-mode" onclick="toggleRecordMode()" style="font-size:17px;" title="Переключить: Голос / Видеокружок">🔄</button>
+    <button class="send-btn" id="main-action-btn" onclick="handleSendOrVoice()" title="Голосовое / Видеокружок / Отправить">🎤</button>
+  </div>
+</div>
+
+<!-- ЗАПИСЬ ВИДЕОКРУЖОЧКА -->
+<div id="circle-rec-overlay" class="hidden">
+  <div style="font-size:16px;font-weight:700;color:#f472b6;">🎥 Запись видеокружочка <span id="circle-timer">00:00</span></div>
+  <video id="circle-preview-vid" autoplay playsinline muted></video>
+  <div style="display:flex;gap:16px;">
+    <button class="btn-secondary" style="padding:12px 20px;" onclick="cancelCircleRec()">✕ Отмена</button>
+    <button class="btn-primary" style="width:auto;padding:12px 24px;" onclick="stopAndSendCircle()">➤ Отправить кружочек</button>
+  </div>
+</div>
+
+<!-- ПРОСМОТР ФОТО -->
+<div id="lightbox-modal" class="hidden" onclick="if(event.target===this)closeLightbox()">
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <a id="lightbox-dl" href="#" download="bach_photo.jpg" class="btn-secondary" style="text-decoration:none;padding:8px 14px;">💾 Сохранить</a>
+    <button class="btn-secondary" style="padding:8px 14px;" onclick="closeLightbox()">✕ Закрыть</button>
+  </div>
+  <img id="lightbox-img" src="">
+  <div style="height:20px;"></div>
+</div>
+
+<!-- ЭКРАН АУДИО И ВИДЕОЗВОНКОВ -->
+<div id="call-overlay" class="hidden">
+  <video id="remote-video" autoplay playsinline></video>
+  <video id="local-video" autoplay playsinline muted class="hidden"></video>
+  <div class="call-top-info" id="call-top-box">
+    <div class="call-avatar-big" id="call-avatar">🦋</div>
+    <div>
+      <div id="call-peer-name" style="font-size:18px;font-weight:700;margin-bottom:2px;">Собеседник</div>
+      <div id="call-status" style="font-size:13px;color:#f472b6;">Вызов...</div>
+    </div>
+  </div>
+  <div class="call-controls" id="call-active-controls">
+    <button class="call-btn" id="btn-mute" onclick="toggleMute()" title="Микрофон">🎙️</button>
+    <button class="call-btn" id="btn-cam" onclick="toggleCam()" title="Камера">📹</button>
+    <button class="call-btn" id="btn-flip" onclick="flipCamera()" title="Сменить камеру">🔄</button>
+    <button class="call-btn" id="btn-screen" onclick="shareScreenInCall()" title="Поделиться экраном">🖥️</button>
+    <button class="call-btn end" onclick="endCall(true)" title="Завершить">📵</button>
+  </div>
+  <div class="call-controls hidden" id="call-incoming-controls">
+    <button class="call-btn accept" onclick="acceptIncomingCall()" title="Ответить">📞</button>
+    <button class="call-btn end" onclick="rejectIncomingCall()" title="Отклонить">📵</button>
+  </div>
+</div>
+
+
+<!-- ПРОФИЛЬ СОБЕСЕДНИКА -->
+<div id="peer-profile-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('peer-profile-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Профиль</h3><button onclick="closeModal('peer-profile-modal')">✕</button></div>
+    <div class="profile-card-box">
+      <div class="call-avatar-big" id="pp-avatar" style="width:76px;height:76px;font-size:32px;">🦋</div>
+      <div id="pp-name" style="font-size:19px;font-weight:700;margin-bottom:4px;">Имя</div>
+      <div id="pp-status" style="font-size:12px;color:var(--muted);margin-bottom:14px;">был(а) недавно</div>
+      <div class="profile-info-item"><div class="profile-info-lbl">О себе</div><div id="pp-bio" style="font-size:14px;">—</div></div>
+      <div class="profile-info-item" id="pp-phone-box"><div class="profile-info-lbl">Телефон</div><div id="pp-phone" style="font-size:14px;">—</div></div>
+      <div id="pp-folders-section" class="profile-info-item">
+        <div class="profile-info-lbl">📁 Папки для этого чата</div>
+        <div id="pp-folders-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;"></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:12px;">
+        <button class="btn-primary" style="flex:1;" onclick="closeModal('peer-profile-modal');startCall(false)">📞 Аудио</button>
+        <button class="btn-primary" style="flex:1;" onclick="closeModal('peer-profile-modal');startCall(true)">📹 Видео</button>
+      </div>
+      <button class="btn-primary" style="width:100%;margin-top:8px;background:linear-gradient(135deg,#f59e0b,#ec4899);" onclick="closeModal('peer-profile-modal');openModal('gift-modal')">🎁 Отправить подарок / VIP</button>
+      <button class="btn-secondary" style="width:100%;margin-top:8px;color:#34d399;" onclick="closeModal('peer-profile-modal');toggleE2EEChat()">🔐 Сквозное шифрование (AES-GCM)</button>
+      <button class="btn-secondary" style="width:100%;margin-top:8px;" onclick="closeModal('peer-profile-modal');toggleSecretChat()">🕵️ Скрыть / вернуть из секретных</button>
+      <button class="btn-secondary" style="width:100%;margin-top:8px;" onclick="exportCurrentChatTxt()">💾 Сохранить переписку (.txt)</button>
+      <button class="btn-secondary" style="width:100%;margin-top:8px;" onclick="closeModal('peer-profile-modal');clearCurrentChatHistory()">🧹 Очистить историю у себя</button>
+      <button class="btn-secondary" style="width:100%;margin-top:8px;color:#f43f5e;" onclick="closeModal('peer-profile-modal');blockCurrentPeer()">🚫 Заблокировать</button>
+    </div>
+  </div>
+</div>
+
+<!-- МИНИ-ИГРЫ И ПОДАРКИ -->
+<div id="games-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('games-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Мини-игры в чате 🎮</h3><button onclick="closeModal('games-modal')">✕</button></div>
+    <p style="font-size:12px;color:var(--muted);margin-bottom:12px;">Сыграйте прямо в переписке с собеседником:</p>
+    <button class="action-btn" onclick="startTicTacToeGame()">❌⭕ Крестики-нолики (на двоих)</button>
+    <button class="action-btn" onclick="rollDiceInChat()">🎲 Бросить кубик (1–6)</button>
+    <button class="action-btn" onclick="sendMyLocation()">📍 Отправить мою геопозицию</button>
+  </div>
+</div>
+
+<div id="gift-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('gift-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Подарок другу 🎁</h3><button onclick="closeModal('gift-modal')">✕</button></div>
+    <p style="font-size:12px;color:var(--muted);margin-bottom:12px;">Выберите анимированный подарок или подарите VIP-статус:</p>
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:10px;">
+      <button class="btn-secondary" style="padding:12px;text-align:center;" onclick="sendGiftToPeer('🌹 Букет роз', '🌹')">🌹<br><span style="font-size:12px;">Букет роз</span></button>
+      <button class="btn-secondary" style="padding:12px;text-align:center;" onclick="sendGiftToPeer('💎 Бриллиант', '💎')">💎<br><span style="font-size:12px;">Бриллиант</span></button>
+      <button class="btn-secondary" style="padding:12px;text-align:center;" onclick="sendGiftToPeer('🧸 Плюшевый мишка', '🧸')">🧸<br><span style="font-size:12px;">Плюшевый мишка</span></button>
+      <button class="btn-secondary" style="padding:12px;text-align:center;" onclick="sendGiftToPeer('🚀 Космическая ракета', '🚀')">🚀<br><span style="font-size:12px;">Ракета</span></button>
+    </div>
+    <button class="btn-primary" style="background:linear-gradient(135deg,#f59e0b,#ec4899);" onclick="giftVipToPeer()">👑 Подарить Bach VIP (199 ₽)</button>
+  </div>
+</div>
+
+<!-- КОММЕНТАРИИ, ПЕРЕСЫЛКА, ПОИСК, КАНАЛЫ И СТАТУСЫ -->
+<div id="comments-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('comments-modal')">
+  <div class="modal" style="display:flex;flex-direction:column;height:75dvh;">
+    <div class="modal-head"><h3>Комментарии к посту 💬</h3><button onclick="closeModal('comments-modal')">✕</button></div>
+    <div id="comments-list" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:10px;"></div>
+    <div style="display:flex;gap:8px;">
+      <input type="text" id="comment-input" placeholder="Написать комментарий..." onkeydown="if(event.key==='Enter')sendPostComment()">
+      <button class="btn-primary" style="width:auto;padding:10px 16px;" onclick="sendPostComment()">➤</button>
+    </div>
+  </div>
+</div>
+
+<div id="forward-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('forward-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Переслать сообщение</h3><button onclick="closeModal('forward-modal')">✕</button></div>
+    <div id="forward-targets-list"></div>
+  </div>
+</div>
+
+<div id="newchat-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('newchat-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Найти человека или канал</h3><button onclick="closeModal('newchat-modal')">✕</button></div>
+    <div class="field"><label>Поиск по номеру (+7 / 8) или имени</label><input type="text" id="modal-user-search" placeholder="Введите номер или имя..." oninput="renderDirectory()"></div>
+    <div style="display:flex;gap:8px;margin-bottom:14px;">
+      <button class="btn-secondary" style="flex:1;" onclick="importPhonebook()">📇 Телефонная книга</button>
+      <button class="btn-secondary" style="flex:1;" onclick="openModal('channel-modal')">📢 Новый канал</button>
+    </div>
+    <div id="directory-list"></div>
+  </div>
+</div>
+
+<div id="channel-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('channel-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Создать группу или канал</h3><button onclick="closeModal('channel-modal')">✕</button></div>
+    <div class="field">
+      <label>Тип сообщества *</label>
+      <div style="display:flex;gap:8px;">
+        <button type="button" id="type-group-btn" class="btn-primary" style="flex:1;padding:9px;" onclick="selectCommunityType('group')">👥 Группа (пишут все)</button>
+        <button type="button" id="type-channel-btn" class="btn-secondary" style="flex:1;padding:9px;" onclick="selectCommunityType('channel')">📢 Канал (пишу только я)</button>
+      </div>
+    </div>
+    <div class="field"><label>Название *</label><input type="text" id="ch-title" placeholder="Например: Друзья или Мой блог"></div>
+    <div class="field"><label>Описание</label><input type="text" id="ch-bio" placeholder="О чём эта группа или канал"></div>
+    <button class="btn-primary" onclick="createChannel()">Создать</button>
+  </div>
+</div>
+
+<div id="story-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('story-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Статус на 24 часа</h3><button onclick="closeModal('story-modal')">✕</button></div>
+    <div class="field"><label>Текст статуса</label><input type="text" id="story-text" placeholder="Что нового?"></div>
+    <div class="field"><label>Фото для статуса</label><input type="file" id="story-file" accept="image/*"></div>
+    <button class="btn-primary" onclick="publishStory()">Опубликовать</button>
+  </div>
+</div>
+
+<div id="view-story-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('view-story-modal')">
+  <div class="modal" style="text-align:center;">
+    <h3 id="vs-author" style="margin-bottom:10px;">Статус</h3>
+    <img id="vs-img" class="hidden" style="width:100%;border-radius:14px;margin-bottom:10px;max-height:320px;object-fit:cover;">
+    <p id="vs-text" style="font-size:15px;margin-bottom:12px;"></p>
+    <div id="vs-react-row" class="emoji-pick" style="margin-bottom:12px;">
+      <button onclick="reactToStory('❤️')">❤️</button>
+      <button onclick="reactToStory('🔥')">🔥</button>
+      <button onclick="reactToStory('😍')">😍</button>
+      <button onclick="reactToStory('👏')">👏</button>
+      <button onclick="reactToStory('🦋')">🦋</button>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:center;">
+      <button id="vs-delete-btn" class="btn-secondary hidden" style="color:#f43f5e;" onclick="deleteCurrentStory()">🗑️ Удалить</button>
+      <button class="btn-secondary" onclick="closeModal('view-story-modal')">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div id="community-info-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('community-info-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3 id="ci-head">О сообществе</h3><button onclick="closeModal('community-info-modal')">✕</button></div>
+    <div class="profile-card-box">
+      <div class="call-avatar-big" id="ci-avatar" style="width:72px;height:72px;font-size:32px;">📢</div>
+      <div id="ci-title" style="font-size:19px;font-weight:700;margin-bottom:4px;">Название</div>
+      <div id="ci-meta" style="font-size:12px;color:var(--muted);margin-bottom:14px;">Участники</div>
+      <div class="profile-info-item"><div class="profile-info-lbl">Описание</div><div id="ci-bio" style="font-size:14px;">—</div></div>
+      <div class="profile-info-item">
+        <div class="profile-info-lbl">📁 Папки для этого чата</div>
+        <div id="ci-folders-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;"></div>
+      </div>
+      <button class="btn-secondary" style="width:100%;margin-top:8px;" onclick="exportCurrentChatTxt()">💾 Сохранить переписку (.txt)</button>
+      <button class="btn-secondary" style="width:100%;margin-top:8px;" onclick="clearCurrentChatHistory()">🧹 Очистить историю у себя</button>
+      <button id="ci-delete-btn" class="btn-secondary hidden" style="width:100%;margin-top:8px;color:#f43f5e;" onclick="deleteCurrentCommunity()">🗑️ Удалить группу / канал</button>
+    </div>
+  </div>
+</div>
+
+<!-- НАСТРОЙКИ МЕССЕНДЖЕРА -->
+<div id="settings-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('settings-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Настройки Bach</h3><button onclick="closeModal('settings-modal')">✕</button></div>
+    <div class="avatar-picker">
+      <div class="avatar-preview" id="set-avatar-prev">🦋</div>
+      <label class="btn-secondary" style="cursor:pointer;">📷 Изменить фото<input type="file" id="set-avatar-input" accept="image/*" class="hidden"></label>
+    </div>
+    <div class="field"><label>Имя</label><input type="text" id="set-name"></div>
+    <div class="field"><label>Телефон</label><input type="tel" id="set-phone"></div>
+    <div class="field"><label>О себе</label><input type="text" id="set-bio"></div>
+    <div class="switch-row"><span>Находить меня по номеру</span><input type="checkbox" id="set-allow-phone" style="width:20px;height:20px;" checked></div>
+    <div class="switch-row"><span>Светлая розовая тема</span><input type="checkbox" id="set-light-theme" style="width:20px;height:20px;" onchange="toggleTheme(this.checked)"></div>
+    <div class="field">
+      <label>Обои фона чатов</label>
+      <div id="wp-btns" style="display:grid;grid-template-columns:repeat(6,1fr);gap:5px;">
+        <button type="button" data-val="" class="btn-secondary" style="padding:7px 2px;font-size:11px;" onclick="setChatWallpaper('', false)">Классика</button>
+        <button type="button" data-val="wp-sunset" class="btn-secondary" style="padding:7px 2px;font-size:11px;" onclick="setChatWallpaper('wp-sunset', false)">Закат</button>
+        <button type="button" data-val="wp-stars" class="btn-secondary" style="padding:7px 2px;font-size:11px;" onclick="setChatWallpaper('wp-stars', false)">Звёзды</button>
+        <button type="button" data-val="wp-aurora" class="btn-secondary" style="padding:7px 2px;font-size:11px;" onclick="setChatWallpaper('wp-aurora', false)">Сияние</button>
+        <button type="button" data-val="wp-lavender" class="btn-secondary" style="padding:7px 2px;font-size:11px;" onclick="setChatWallpaper('wp-lavender', false)">Лаванда</button>
+        <button type="button" data-val="wp-gold" class="btn-secondary" style="padding:7px 2px;font-size:11px;color:#fbbf24;" onclick="setChatWallpaper('wp-gold', true)">👑 Золото</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>👑 Цвет ваших сообщений (VIP)</label>
+      <div id="bubble-btns" style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px;">
+        <button type="button" data-val="" class="btn-secondary" style="padding:7px 2px;font-size:11px;" onclick="setBubbleColor('', false)">Стандарт</button>
+        <button type="button" data-val="bubble-gold" class="btn-secondary" style="padding:7px 2px;font-size:11px;color:#fbbf24;" onclick="setBubbleColor('bubble-gold', true)">Золото</button>
+        <button type="button" data-val="bubble-emerald" class="btn-secondary" style="padding:7px 2px;font-size:11px;color:#34d399;" onclick="setBubbleColor('bubble-emerald', true)">Изумруд</button>
+        <button type="button" data-val="bubble-neon" class="btn-secondary" style="padding:7px 2px;font-size:11px;color:#38bdf8;" onclick="setBubbleColor('bubble-neon', true)">Неон</button>
+        <button type="button" data-val="bubble-ruby" class="btn-secondary" style="padding:7px 2px;font-size:11px;color:#fb7185;" onclick="setBubbleColor('bubble-ruby', true)">Рубин</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>Размер текста сообщений</label>
+      <div id="font-btns" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+        <button type="button" data-val="font-sm" class="btn-secondary" style="padding:7px 4px;font-size:12px;" onclick="setFontSize('font-sm')">Мелкий</button>
+        <button type="button" data-val="" class="btn-secondary" style="padding:7px 4px;font-size:12px;" onclick="setFontSize('')">Обычный</button>
+        <button type="button" data-val="font-lg" class="btn-secondary" style="padding:7px 4px;font-size:12px;" onclick="setFontSize('font-lg')">Крупный</button>
+      </div>
+    </div>
+    <button class="btn-primary" onclick="saveSettings()" style="margin-bottom:10px;">Сохранить</button>
+    <div style="background:linear-gradient(135deg,rgba(245,158,11,0.18),rgba(236,72,153,0.18));border:1px solid rgba(245,158,11,0.45);border-radius:16px;padding:14px;margin-bottom:12px;text-align:left;">
+      <div style="font-weight:700;font-size:15px;color:#fbbf24;margin-bottom:4px;">👑 Bach VIP (199 ₽) или за друзей</div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.45;margin-bottom:10px;">Пригласите <strong>3 друзей</strong> по своей ссылке — и VIP включится бесплатно! Приглашено: <strong id="ref-count-lbl" style="color:#4ade80;">0 / 3</strong></div>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn-primary" style="flex:1;background:linear-gradient(135deg,#f59e0b,#ec4899);" onclick="openDonateVip()">👑 Купить (199 ₽)</button>
+        <button type="button" class="btn-secondary" style="flex:1;" onclick="inviteFriend()">🎁 Ссылка для друзей</button>
+      </div>
+    </div>
+    <button class="btn-secondary" style="width:100%;margin-bottom:8px;" onclick="requestSysNotifications()">🔔 Уведомления: <span id="push-status-lbl">проверка...</span></button>
+    <button class="btn-secondary" style="width:100%;margin-bottom:10px;" onclick="testSelfPush()">📲 Тест пуш-уведомления (проверить звук)</button>
+    <button class="btn-secondary" style="width:100%;margin-bottom:10px;" onclick="configureAppPin()">🔒 PIN-код защиты (<span id="pin-status-lbl">Выкл</span>)</button>
+    <button class="btn-secondary" style="width:100%;margin-bottom:10px;" onclick="openBlacklistModal()">🚫 Чёрный список (<span id="bl-count">0</span>)</button>
+    <button class="btn-secondary" style="width:100%;margin-bottom:10px;" onclick="openModal('privacy-modal')">📜 Политика конфиденциальности (152-ФЗ)</button>
+    <button class="btn-secondary" style="width:100%;color:#f43f5e;" onclick="logout()">Выйти из аккаунта</button>
+  </div>
+</div>
+
+
+<!-- ЧЁРНЫЙ СПИСОК, ДЕЙСТВИЯ С СООБЩЕНИЕМ И ОПРОСЫ -->
+<div id="blacklist-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('blacklist-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Чёрный список</h3><button onclick="closeModal('blacklist-modal')">✕</button></div>
+    <p style="font-size:12px;color:var(--muted);margin-bottom:12px;">Заблокированные пользователи не могут вам звонить и присылать сообщения.</p>
+    <div id="blacklist-items"></div>
+  </div>
+</div>
+
+<div id="msg-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('msg-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Действия с сообщением</h3><button onclick="closeModal('msg-modal')">✕</button></div>
+    <div class="emoji-pick">
+      <button onclick="reactMsg('❤️')">❤️</button><button onclick="reactMsg('🦋')">🦋</button><button onclick="reactMsg('🔥')">🔥</button>
+      <button onclick="reactMsg('👍')">👍</button><button onclick="reactMsg('😂')">😂</button><button onclick="reactMsg('😍')">😍</button>
+    </div>
+    <button class="action-btn" onclick="startReplyMsg()">↩️ Ответить</button>
+    <button class="action-btn" onclick="forwardSelectedMsg()">➡️ Переслать в другой чат</button>
+    <button class="action-btn" onclick="pinSelectedMsg()">📌 Закрепить вверху</button>
+    <button class="action-btn" id="btn-edit-msg" onclick="editSelectedMsg()">✏️ Редактировать</button>
+    <button class="action-btn" onclick="deleteForMe()">👤 Удалить у себя</button>
+    <button class="action-btn" id="btn-del-all" style="color:#f43f5e;" onclick="deleteForAll()">🗑️ Удалить у всех</button>
+  </div>
+</div>
+
+<div id="poll-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('poll-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Новый опрос 📊</h3><button onclick="closeModal('poll-modal')">✕</button></div>
+    <div class="field"><label>Вопрос *</label><input type="text" id="poll-question" placeholder="Например: Во сколько встречаемся?"></div>
+    <div class="field"><label>Вариант 1 *</label><input type="text" id="poll-opt-1" placeholder="Вариант ответа 1"></div>
+    <div class="field"><label>Вариант 2 *</label><input type="text" id="poll-opt-2" placeholder="Вариант ответа 2"></div>
+    <div class="field"><label>Вариант 3 (необязательно)</label><input type="text" id="poll-opt-3" placeholder="Вариант ответа 3"></div>
+    <button class="btn-primary" onclick="sendPoll()">Опубликовать опрос</button>
+  </div>
+</div>
+
+<!-- ПОЛИТИКА КОНФИДЕНЦИАЛЬНОСТИ (152-ФЗ ДЛЯ RUSTORE) -->
+<div id="privacy-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('privacy-modal')">
+  <div class="modal">
+    <div class="modal-head"><h3>Политика конфиденциальности</h3><button onclick="closeModal('privacy-modal')">✕</button></div>
+    <div class="privacy-text" style="margin-bottom:16px;">
+      <p><strong>Редакция от 25 декабря 2026 г.</strong> Настоящая Политика определяет порядок обработки и защиты персональных данных пользователей мессенджера <strong>Bach Messenger</strong> (разработчик: Bach) в соответствии с Федеральным законом РФ от 27.07.2006 № 152-ФЗ «О персональных данных».</p>
+      <h4>1. Состав и цели сбора данных</h4>
+      <p>• <strong>Регистрационные данные:</strong> адрес электронной почты (для отправки одноразового кода входа OTP), номер телефона (для поиска собеседников при включённой настройке видимости), отображаемое имя, аватар и описание профиля.<br>• <strong>Пользовательский контент:</strong> текстовые сообщения, голосовые записи, видеокружочки, фотографии, файлы и 24-часовые статусы, передаваемые между участниками переписки.<br>• <strong>Технические данные:</strong> идентификатор Push-уведомлений (OneSignal) и сигнальные пакеты WebRTC для соединения аудио- и видеозвонков.</p>
+      <h4>2. Использование разрешений устройства</h4>
+      <p>• <strong>Микрофон и камера:</strong> запрашиваются исключительно по прямому действию пользователя для записи голосовых сообщений, видеокружочков и проведения звонков.<br>• <strong>Геолокация и контакты:</strong> используются только по нажатию кнопки отправки геопозиции или импорта телефонной книги.</p>
+      <h4>3. Защита, хранение и удаление данных</h4>
+      <p>• Передача данных защищена протоколом TLS 1.3 (HTTPS/WSS). В личных чатах доступно локальное сквозное шифрование AES-GCM.<br>• Звонки передаются напрямую по зашифрованному каналу DTLS-SRTP и не записываются на серверах.<br>• Пользователь может в любой момент удалить свои сообщения, очистить историю или полностью удалить аккаунт и персональные данные через кнопку «Выйти и удалить данные» или обращение к разработчику.</p>
+    </div>
+    <button class="btn-primary" onclick="closeModal('privacy-modal')">Принимаю</button>
+  </div>
+</div>
+
+<!-- ЭКРАН БЛОКИРОВКИ PIN-КОДОМ -->
+<div id="pin-lock-screen" class="modal-bg hidden" style="z-index:300;background:var(--bg);">
+  <div class="auth-card" style="max-width:340px;">
+    <div style="font-size:42px;margin-bottom:10px;">🔒</div>
+    <h2 style="margin-bottom:6px;">Bach заблокирован</h2>
+    <p style="margin-bottom:14px;">Введите 4-значный PIN-код для входа</p>
+    <input type="password" id="pin-unlock-input" maxlength="4" inputmode="numeric" placeholder="••••" style="text-align:center;font-size:22px;letter-spacing:8px;margin-bottom:12px;" oninput="checkUnlockPin()">
+    <button class="btn-primary" onclick="checkUnlockPin(true)">Разблокировать</button>
+  </div>
+</div>
+
+<script src="core.js"></script>
+<script src="media.js"></script>
+<script src="calls.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

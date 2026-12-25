@@ -1,0 +1,25 @@
+{
+  "name": "Bach Messenger",
+  "short_name": "Bach",
+  "description": "Быстрый мессенджер, каналы, группы и видеозвонки",
+  "start_url": "/bach/",
+  "scope": "/bach/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#120b1c",
+  "theme_color": "#140c1f",
+  "icons": [
+    {
+      "src": "/bach/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/bach/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
