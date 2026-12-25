@@ -484,7 +484,6 @@ function toggleChatSearch() {
 }
 
 function openChat(chatObj) {
-function openChat(chatObj) {
   window._chatOpenedAt = Date.now();
   currentChat = chatObj;
   currentChat = chatObj;
