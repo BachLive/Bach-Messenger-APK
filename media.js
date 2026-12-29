@@ -272,15 +272,47 @@ async function startVoiceRec() {
       if (currentChat && currentChat.id === targetChat.id) renderMessages(true);
       playSendSound();
 
-      try {
+        try {
         const cloudUrl = await uploadToStorage(blob, ext);
         instantMsg.media = cloudUrl;
         URL.revokeObjectURL(localUrl);
         await sbFetch('bach_messages', { method: 'POST', body: JSON.stringify({ ...instantMsg }) });
         if (currentChat && currentChat.id === targetChat.id) renderMessages(true);
-        if (targetChat.type === 'private' && targetChat.peerId && typeof sendBackgroundPush === 'function') {
+
+        if (targetChat.type === 'ai') {
+          const subEl = document.getElementById('cv-sub');
+          if (subEl) { subEl.textContent = '🤖 Слушаю голосовое...'; subEl.style.color = '#f472b6'; }
+          const history = messages
+            .filter(m => m.chat_id === targetChat.id && m.text)
+            .slice(-8)
+            .map(m => ({ role: m.sender_id === 'bach_ai' ? 'assistant' : 'user', content: m.text }));
+          const aiRes = await fetch(SB_URL + '/functions/v1/bach-ai', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'apikey': SB_KEY, 'Authorization': 'Bearer ' + getAuthToken() },
+            body: JSON.stringify({ history, audioUrl: cloudUrl })
+          });
+          const aiData = await aiRes.json();
+          if (aiData && aiData.transcript) instantMsg.text = '🎤 ' + aiData.transcript;
+          const nowR = new Date();
+          const timeR = String(nowR.getHours()).padStart(2, '0') + ':' + String(nowR.getMinutes()).padStart(2, '0');
+          const aiMsg = {
+            id: 'ai_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+            chat_id: targetChat.id, sender_id: 'bach_ai', sender_name: 'Bach AI 🤖',
+            sender_avatar: '', text: (aiData && aiData.reply) || 'Не удалось ответить на голосовое 🦋',
+            media: '', media_type: '', file_name: '', time: timeR, edited: false, reactions: {}, created_at: Date.now()
+          };
+          knownMsgIds.add(aiMsg.id);
+          messages.push(aiMsg);
+          saveCachedData();
+          if (currentChat && currentChat.id === targetChat.id) renderMessages(true);
+          playMsgSound();
+          sbFetch('bach_messages', { method: 'POST', body: JSON.stringify(aiMsg) }).catch(() => {});
+          if (subEl && currentChat && currentChat.id === targetChat.id) { subEl.style.color = ''; subEl.textContent = currentChat.sub; }
+        } else if (targetChat.type === 'private' && targetChat.peerId && typeof sendBackgroundPush === 'function') {
           sendBackgroundPush(targetChat.peerId, me.name || 'Bach', '🎤 Голосовое сообщение', false, targetChat.id);
         }
+      }
+
       } catch (err) {
         alert('Не удалось доставить голосовое: ' + err.message);
       }

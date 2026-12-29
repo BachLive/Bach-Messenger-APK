@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bach-pwa-v17';
+const CACHE_NAME = 'bach-pwa-v18';
 const ASSETS = [
   '/bach/',
   '/bach/index.html',

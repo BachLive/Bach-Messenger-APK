@@ -1061,14 +1061,17 @@ async function pushMessage(payload) {
     playSendSound();
   }
 
-    if (currentChat.type === 'ai' && payload.text) {
+      if (currentChat.type === 'ai' && payload.text) {
     const aiChatId = currentChat.id;
     const subEl = document.getElementById('cv-sub');
     if (subEl) { subEl.textContent = '🤖 Bach AI думает...'; subEl.style.color = '#f472b6'; }
 
+    // Сохраняем ваше сообщение в базу, чтобы оно никогда не исчезало
+    sbFetch('bach_messages', { method: 'POST', body: JSON.stringify(cloudMsg) }).catch(() => {});
+
     const history = messages
       .filter(m => m.chat_id === aiChatId && m.text)
-      .slice(-10)
+      .slice(-8)
       .map(m => ({ role: m.sender_id === 'bach_ai' ? 'assistant' : 'user', content: m.text }));
 
     try {
@@ -1081,23 +1084,31 @@ async function pushMessage(payload) {
       const replyText = (data && data.reply) ? data.reply : generateBachAiReply(payload.text);
       const nowR = new Date();
       const timeR = String(nowR.getHours()).padStart(2, '0') + ':' + String(nowR.getMinutes()).padStart(2, '0');
+      const aiMsgId = 'ai_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5);
 
-      messages.push({
-        id: 'ai_' + Date.now(), chat_id: aiChatId, sender_id: 'bach_ai', sender_name: 'Bach AI 🤖',
+      const aiMsg = {
+        id: aiMsgId, chat_id: aiChatId, sender_id: 'bach_ai', sender_name: 'Bach AI 🤖',
         sender_avatar: '', text: replyText, media: '', media_type: '',
         file_name: '', time: timeR, edited: false, reactions: {}, created_at: Date.now()
-      });
+      };
+      knownMsgIds.add(aiMsgId);
+      messages.push(aiMsg);
       saveCachedData();
       if (currentChat && currentChat.id === aiChatId) renderMessages(true);
       playMsgSound();
+      // Сохраняем ответ ИИ в базу
+      sbFetch('bach_messages', { method: 'POST', body: JSON.stringify(aiMsg) }).catch(() => {});
     } catch (e) {
-      messages.push({
+      const fallbackMsg = {
         id: 'ai_' + Date.now(), chat_id: aiChatId, sender_id: 'bach_ai', sender_name: 'Bach AI 🤖',
         sender_avatar: '', text: generateBachAiReply(payload.text), media: '', media_type: '',
         file_name: '', time, edited: false, reactions: {}, created_at: Date.now()
-      });
+      };
+      knownMsgIds.add(fallbackMsg.id);
+      messages.push(fallbackMsg);
       saveCachedData();
       if (currentChat && currentChat.id === aiChatId) renderMessages(true);
+      sbFetch('bach_messages', { method: 'POST', body: JSON.stringify(fallbackMsg) }).catch(() => {});
     } finally {
       if (subEl && currentChat && currentChat.id === aiChatId) {
         subEl.style.color = '';
