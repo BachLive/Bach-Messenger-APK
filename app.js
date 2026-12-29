@@ -186,7 +186,13 @@ async function loadAllData() {
           normalMsgs.push(copyM);
         }
       }
-      messages = normalMsgs;
+            const mergedIds = new Set(normalMsgs.map(x => x.id));
+      const keepLocal = messages.filter(m =>
+        !mergedIds.has(m.id) &&
+        ((m.chat_id && m.chat_id.startsWith('ai_')) || (Date.now() - (m.created_at || 0) < 30000))
+      );
+      messages = normalMsgs.concat(keepLocal).sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+
     }
     if (Array.isArray(sData)) {
       const dayAgo = Date.now() - 86400000;
