@@ -189,3 +189,31 @@ header { background: var(--panel); padding: 11px 14px; display: flex; align-item
 .profile-info-item { background: var(--panel2); border-radius: 12px; padding: 10px 14px; text-align: left; margin-bottom: 8px; }
 .profile-info-lbl { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
 .opt-active { border-color: #ec4899 !important; box-shadow: 0 0 0 1px #ec4899 !important; }
+/* Плавная работа медиа, статусов и защита от скачков скролла */
+#messages { overflow-anchor: none; }
+.msg-media, .circle-frame { contain: layout paint; }
+.video-circle-status {
+  width: 230px;
+  height: 230px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 3px solid #ec4899;
+  margin: 0 auto 12px;
+  display: block;
+  background: #000;
+}
+.story-video-full {
+  max-width: 100%;
+  max-height: 55dvh;
+  border-radius: 14px;
+  margin: 0 auto 12px;
+  display: block;
+  background: #000;
+}
+.story-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+

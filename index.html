@@ -324,30 +324,47 @@
   </div>
 </div>
 
-<div id="story-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('story-modal')">
+<!-- Окно создания статуса (Фото, Видео и Видеокружок) -->
+<div id="story-modal" class="modal-bg hidden">
   <div class="modal">
-    <div class="modal-head"><h3>Статус на 24 часа</h3><button onclick="closeModal('story-modal')">✕</button></div>
-    <div class="field"><label>Текст статуса</label><input type="text" id="story-text" placeholder="Что нового?"></div>
-    <div class="field"><label>Фото для статуса</label><input type="file" id="story-file" accept="image/*"></div>
+    <div class="modal-head">
+      <h3>Статус на 24 часа</h3>
+      <button onclick="closeModal('story-modal')">✕</button>
+    </div>
+    <div class="field">
+      <label>Текст статуса</label>
+      <input id="story-text" placeholder="Что нового? 🦋">
+    </div>
+    <div class="story-actions-row">
+      <button type="button" class="btn-secondary" onclick="document.getElementById('story-file').click()">🖼 Фото / Видео</button>
+      <button type="button" class="btn-secondary" onclick="startStoryCircleRec()">🎥 Кружочек</button>
+    </div>
+    <input id="story-file" type="file" accept="image/*,video/*" class="hidden" onchange="onStoryFilePicked(this)">
+    <div id="story-media-preview" style="font-size:12px;color:#f472b6;margin-bottom:10px;text-align:center;"></div>
     <button class="btn-primary" onclick="publishStory()">Опубликовать</button>
   </div>
 </div>
 
-<div id="view-story-modal" class="modal-bg hidden" onclick="if(event.target===this)closeModal('view-story-modal')">
+<!-- Окно просмотра статуса -->
+<div id="view-story-modal" class="modal-bg hidden">
   <div class="modal" style="text-align:center;">
-    <h3 id="vs-author" style="margin-bottom:10px;">Статус</h3>
-    <img id="vs-img" class="hidden" style="width:100%;border-radius:14px;margin-bottom:10px;max-height:320px;object-fit:cover;">
-    <p id="vs-text" style="font-size:15px;margin-bottom:12px;"></p>
-    <div id="vs-react-row" class="emoji-pick" style="margin-bottom:12px;">
+    <div class="modal-head">
+      <h3 id="vs-author">Статус</h3>
+      <button onclick="closeViewStory()">✕</button>
+    </div>
+    <img id="vs-img" class="hidden" style="max-width:100%;max-height:55dvh;border-radius:14px;margin:0 auto 12px;">
+    <video id="vs-video" class="hidden" playsinline controls></video>
+    <p id="vs-text" style="margin-bottom:14px;font-size:15px;"></p>
+    <div id="vs-react-row" class="emoji-pick">
       <button onclick="reactToStory('❤️')">❤️</button>
       <button onclick="reactToStory('🔥')">🔥</button>
       <button onclick="reactToStory('😍')">😍</button>
       <button onclick="reactToStory('👏')">👏</button>
       <button onclick="reactToStory('🦋')">🦋</button>
     </div>
-    <div style="display:flex;gap:8px;justify-content:center;">
-      <button id="vs-delete-btn" class="btn-secondary hidden" style="color:#f43f5e;" onclick="deleteCurrentStory()">🗑️ Удалить</button>
-      <button class="btn-secondary" onclick="closeModal('view-story-modal')">Закрыть</button>
+    <div style="display:flex;gap:8px;">
+      <button id="vs-delete-btn" class="btn-secondary hidden" style="flex:1;color:#f87171;" onclick="deleteCurrentStory()">🗑 Удалить</button>
+      <button class="btn-primary" style="flex:1;" onclick="closeViewStory()">Закрыть</button>
     </div>
   </div>
 </div>

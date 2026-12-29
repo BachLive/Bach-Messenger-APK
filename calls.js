@@ -1,33 +1,5 @@
 // --- МЕЛОДИЯ ВЫЗОВА И УВЕДОМЛЕНИЯ ---
-let ringAudioEl = null;
 let ringInterval = null;
-
-function createRingWavUrl(isIncoming) {
-  const sampleRate = 11025, duration = isIncoming ? 2.4 : 1.4;
-  const numSamples = Math.floor(sampleRate * duration);
-  const buffer = new ArrayBuffer(44 + numSamples);
-  const view = new DataView(buffer);
-  const writeStr = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)); };
-  writeStr(0, 'RIFF'); view.setUint32(4, 36 + numSamples, true); writeStr(8, 'WAVE');
-  writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
-  writeStr(22, 1, true); view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate, true);
-  writeStr(32, 1, true); view.setUint16(34, 8, true); writeStr(36, 'data');
-  view.setUint32(40, numSamples, true);
-  const notes = [523.25, 659.25, 783.99, 1046.50, 783.99, 659.25];
-  for (let i = 0; i < numSamples; i++) {
-    const t = i / sampleRate;
-    let wave = 0;
-    if (isIncoming && t < 1.8) {
-      const idx = Math.min(notes.length - 1, Math.floor(t / 0.3));
-      const env = Math.exp(-(t % 0.3) * 6);
-      wave = (Math.sin(2 * Math.PI * notes[idx] * t) * 0.65 + Math.sin(2 * Math.PI * (notes[idx] * 0.5) * t) * 0.35) * env;
-    } else if (!isIncoming && t < 0.7) {
-      wave = (Math.sin(2 * Math.PI * 440 * t) + Math.sin(2 * Math.PI * 480 * t)) * 0.4 * Math.sin(Math.PI * (t / 0.7));
-    }
-    view.setUint8(44 + i, Math.max(0, Math.min(255, Math.round(wave * 110 + 128))));
-  }
-  return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
-}
 
 function startRingSound(mode) {
   stopRingSound();
@@ -46,7 +18,6 @@ function startRingSound(mode) {
 }
 
 function stopRingSound() {
-  if (ringAudioEl) { ringAudioEl.pause(); ringAudioEl.src = ''; ringAudioEl = null; }
   if (ringInterval) { clearInterval(ringInterval); ringInterval = null; }
   if (navigator.vibrate) navigator.vibrate(0);
 }
@@ -128,382 +99,357 @@ function showSysNotification(title, body, chatId = '', isUrgent = false) {
     try { new Notification(title, opts); } catch (e) {}
   }
 }
+// --- АУДИО И ВИДЕОЗВОНКИ (WEBRTC БЕЗ ЛАГОВ) ---
+let pc = null, localStream = null, callChatId = null, callPeerId = null;
+let isVideoCall = false, callTimerInt = null, callSeconds = 0;
+let pendingOfferData = null, pendingCandidates = [], usingFrontCam = true, isScreenSharing = false;
+let callPollTimer = null;
+const seenSignalIds = new Set();
 
-
-// --- АУДИО И ВИДЕОЗВОНКИ (WEBRTC + МГНОВЕННЫЙ КАНАЛ) ---
-let peerConnection = null;
-let localStream = null;
-let activeCallId = null;
-let activeCallChatId = null;
-let activeCallPeerId = null;
-let activeCallIsVideo = false;
-let incomingOfferPayload = null;
-let pendingIceCandidates = [];
-let earlyIceBuffer = [];
-let callTimerInterval = null;
-let offerRetryTimer = null;
-let isMuted = false;
-let isCamOff = false;
-let facingMode = 'user';
-let callWasConnected = false;
-let callLogChatId = null;
-let callLogIsVideo = false;
-let isOutgoingCall = false;
-
-const RTC_CONFIG = {
-  iceCandidatePoolSize: 6,
+const ICE_SERVERS = {
   iceServers: [
-    { urls: 'stun:stun.l.' + 'google.com:19302' },
-    { urls: 'stun:stun.relay.' + 'metered.ca:80' },
-    { urls: 'turn:global.relay.' + 'metered.ca:80', username: '479c8e2ef60f14c1cfb0ebcd', credential: 'Q1lWM7QnrNhHKusw' },
-    { urls: 'turn:global.relay.' + 'metered.ca:80?transport=tcp', username: '479c8e2ef60f14c1cfb0ebcd', credential: 'Q1lWM7QnrNhHKusw' },
-    { urls: 'turn:global.relay.' + 'metered.ca:443', username: '479c8e2ef60f14c1cfb0ebcd', credential: 'Q1lWM7QnrNhHKusw' },
-    { urls: 'turns:global.relay.' + 'metered.ca:443?transport=tcp', username: '479c8e2ef60f14c1cfb0ebcd', credential: 'Q1lWM7QnrNhHKusw' }
-  ]
+    { urls: 'stun:https://google.com' },
+    { urls: 'stun:https://google.com' }
+  ],
+  iceCandidatePoolSize: 4
 };
 
-async function sendCallSignal(chatId, targetUserId, signalObj) {
-  if (realtimeChannel && realtimeReady && targetUserId) {
+function startCallSignalPolling() {
+  stopCallSignalPolling();
+  callPollTimer = setInterval(async () => {
+    if (!me || !me.id) return;
+    try {
+      const since = Date.now() - 45000;
+      const rows = await sbFetch(`bach_messages?select=id,chat_id,sender_id,text,created_at&media_type=eq.call_signal&created_at=gt.${since}&order=created_at.asc&limit=15`);
+      if (!Array.isArray(rows)) return;
+      for (const m of rows) {
+        if (seenSignalIds.has(m.id)) continue;
+        seenSignalIds.add(m.id);
+        if (m.sender_id !== me.id && m.chat_id && m.chat_id.includes(me.id)) {
+          try { handleIncomingSignalData(m.chat_id, JSON.parse(m.text)); } catch (e) {}
+        }
+      }
+    } catch (e) {}
+  }, 1500);
+}
+
+function stopCallSignalPolling() {
+  if (callPollTimer) { clearInterval(callPollTimer); callPollTimer = null; }
+}
+
+async function sendCallSignal(targetUserId, cid, signalObj) {
+  if (!me || !targetUserId) return;
+  const sigId = 'sig_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+  const fullSig = { ...signalObj, sigId, fromId: me.id, fromName: me.name, fromAvatar: me.avatar || '' };
+
+  if (realtimeChannel && realtimeReady) {
     realtimeChannel.send({
-      type: 'broadcast',
-      event: 'call_signal',
-      payload: { chatId, targetUserId, signal: signalObj }
+      type: 'broadcast', event: 'call_signal',
+      payload: { targetUserId, chatId: cid, signal: fullSig }
     }).catch(() => {});
   }
-  const sigMsg = {
-    id: 'sig_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-    chat_id: chatId, sender_id: me.id, sender_name: me.name, sender_avatar: me.avatar || '',
-    text: JSON.stringify(signalObj), media: '', media_type: 'call_signal', file_name: '',
-    time: '', edited: false, reactions: {}, created_at: Date.now()
-  };
-  knownMsgIds.add(sigMsg.id);
-  await sbFetch('bach_messages', { method: 'POST', body: JSON.stringify(sigMsg) }).catch(() => {});
+
+  // В базу данных пишем только ключевые команды (вызов, ответ, сброс), чтобы кандидаты связи не тормозили сеть
+  if (signalObj.type !== 'candidate' || !realtimeReady) {
+    const now = new Date();
+    const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    await sbFetch('bach_messages', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: sigId, chat_id: cid, sender_id: me.id, sender_name: me.name,
+        sender_avatar: '', text: JSON.stringify(fullSig), media: '', media_type: 'call_signal',
+        file_name: '', time, edited: false, reactions: {}, created_at: Date.now()
+      })
+    }).catch(() => {});
+  }
 }
-
-async function cleanupCallSignals(chatId) {
-  if (!chatId) return;
-  try {
-    await sbFetch('bach_messages?chat_id=eq.' + encodeURIComponent(chatId) + '&media_type=eq.call_signal', { method: 'DELETE' });
-  } catch (e) {}
-}
-
-async function startCall(isVideo) {
-  if (!currentChat || currentChat.type !== 'private') return;
-  initAudio();
-  const rv = document.getElementById('remote-video');
-  rv.srcObject = null;
-  rv.muted = false;
-  rv.play().catch(() => {});
-
-  facingMode = 'user';
-  pendingIceCandidates = [];
-  callWasConnected = false;
-  isOutgoingCall = true;
-  callLogChatId = currentChat.id;
-  callLogIsVideo = isVideo;
-
-  sendBackgroundPush(
-    currentChat.peerId,
-    isVideo ? '📹 Входящий видеозвонок Bach' : '📞 Входящий звонок Bach',
-    (me.name || 'Собеседник') + ' вызывает вас — нажмите, чтобы ответить',
-    true,
-    currentChat.id
-  ).catch(() => {});
-
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: isVideo ? { facingMode, width: { ideal: 640 }, height: { ideal: 480 } } : false
+function setupPeerConnection(cid, targetUserId) {
+  pc = new RTCPeerConnection(ICE_SERVERS);
+  if (localStream) {
+    localStream.getTracks().forEach(t => {
+      const sender = pc.addTrack(t, localStream);
+      if (t.kind === 'video' && sender.getParameters) {
+        try {
+          const params = sender.getParameters();
+          if (!params.encodings) params.encodings = [{}];
+          params.encodings[0].maxBitrate = 450000;
+          params.encodings[0].maxFramerate = 24;
+          sender.setParameters(params).catch(() => {});
+        } catch (e) {}
+      }
     });
-  } catch (err) {
-    return alert('Разрешите доступ к микрофону и камере в настройках.');
   }
 
-  activeCallId = 'call_' + Date.now();
-  activeCallChatId = currentChat.id;
-  activeCallPeerId = currentChat.peerId;
-  activeCallIsVideo = isVideo;
-  isMuted = false; isCamOff = false;
+  pc.onicecandidate = (e) => {
+    if (e.candidate) {
+      sendCallSignal(targetUserId, cid, { type: 'candidate', candidate: e.candidate });
+    }
+  };
 
-  setupCallUI(currentChat.title, currentChat.avatar, currentChat.isImg, isVideo, false);
-  document.getElementById('call-status').textContent = isVideo ? 'Видеовызов...' : 'Аудиовызов...';
+  pc.ontrack = (e) => {
+    if (e.streams && e.streams[0]) {
+      const remVid = document.getElementById('remote-video');
+      const remAud = document.getElementById('remote-audio');
+      if (remVid) {
+        remVid.srcObject = e.streams[0];
+        remVid.play().catch(() => {});
+      }
+      if (remAud) {
+        remAud.srcObject = e.streams[0];
+        remAud.play().catch(() => {});
+      }
+    }
+  };
+
+  pc.onconnectionstatechange = () => {
+    if (pc && pc.connectionState === 'connected') {
+      stopRingSound();
+      startCallTimer();
+    } else if (pc && ['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
+      endCall(false);
+    }
+  };
+}
+
+async function startCall(videoMode) {
+  if (!currentChat || currentChat.type !== 'private') return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return alert('Ваш браузер не поддерживает звонки.');
+  }
+  initAudio();
+  isVideoCall = videoMode;
+  callChatId = currentChat.id;
+  callPeerId = currentChat.peerId;
+  usingFrontCam = true;
+  pendingCandidates = [];
+
+  try {
+    const constraints = videoMode
+      ? { audio: { echoCancellation: true, noiseSuppression: true }, video: { facingMode: 'user', width: { ideal: 480, max: 640 }, height: { ideal: 360, max: 480 }, frameRate: { ideal: 24, max: 24 } } }
+      : { audio: { echoCancellation: true, noiseSuppression: true }, video: false };
+    localStream = await navigator.mediaDevices.getUserMedia(constraints);
+  } catch (err) {
+    return alert('Разрешите доступ к микрофону и камере: ' + err.message);
+  }
+
+  document.getElementById('call-name').textContent = currentChat.title;
+  document.getElementById('call-status').textContent = videoMode ? 'Видеовызов...' : 'Аудиовызов...';
+  document.getElementById('call-avatar').innerHTML = currentChat.isImg ? `<img src="${currentChat.avatar}">` : esc(currentChat.avatar);
+  document.getElementById('local-video').srcObject = videoMode ? localStream : null;
+  document.getElementById('local-video').classList.toggle('hidden', !videoMode);
+  document.getElementById('remote-video').classList.toggle('hidden', !videoMode);
+  document.getElementById('call-avatar').classList.toggle('hidden', videoMode);
+  document.getElementById('incoming-actions').classList.add('hidden');
+  document.getElementById('active-actions').classList.remove('hidden');
+  document.getElementById('call-screen').classList.remove('hidden');
+
   startRingSound('outgoing');
+  startCallSignalPolling();
+  setupPeerConnection(callChatId, callPeerId);
 
-  createPeerConnection();
-  localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
-  const offer = await peerConnection.createOffer();
-  await peerConnection.setLocalDescription(offer);
-
-  const offerPayload = {
-    type: 'offer', callId: activeCallId, isVideo, sdp: offer,
-    callerId: me.id, callerName: me.name, callerAvatar: me.avatar || ''
-  };
-  await sendCallSignal(activeCallChatId, activeCallPeerId, offerPayload);
-
-  clearTimeout(offerRetryTimer);
-  offerRetryTimer = setTimeout(() => {
-    if (activeCallId === offerPayload.callId && !callWasConnected) {
-      sendCallSignal(activeCallChatId, activeCallPeerId, offerPayload).catch(() => {});
-    }
-  }, 2200);
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await sendCallSignal(callPeerId, callChatId, { type: 'offer', sdp: offer, video: videoMode });
+  sendBackgroundPush(callPeerId, (videoMode ? '📹 Видеозвонок от ' : '📞 Звонок от ') + (me.name || 'Bach'), 'Нажмите, чтобы ответить', true, callChatId);
 }
+async function handleIncomingSignalData(cid, sig) {
+  if (!sig || !sig.type) return;
+  if (sig.sigId) {
+    if (seenSignalIds.has(sig.sigId)) return;
+    seenSignalIds.add(sig.sigId);
+  }
+  if (sig.fromId && isUserBlocked(sig.fromId)) return;
 
-function createPeerConnection() {
-  if (peerConnection) { try { peerConnection.close(); } catch (e) {} }
-  peerConnection = new RTCPeerConnection(RTC_CONFIG);
+  if (sig.type === 'offer') {
+    if (pc || !document.getElementById('call-screen').classList.contains('hidden')) return;
+    pendingOfferData = { cid, sig };
+    callChatId = cid;
+    callPeerId = sig.fromId;
+    isVideoCall = Boolean(sig.video);
+    pendingCandidates = [];
 
-  peerConnection.onicecandidate = (e) => {
-    if (e.candidate && activeCallChatId) {
-      sendCallSignal(activeCallChatId, activeCallPeerId, { type: 'ice', callId: activeCallId, candidate: e.candidate }).catch(() => {});
-    }
-  };
+    document.getElementById('call-name').textContent = sig.fromName || 'Собеседник';
+    document.getElementById('call-status').textContent = isVideoCall ? 'Входящий видеозвонок...' : 'Входящий аудиозвонок...';
+    document.getElementById('call-avatar').innerHTML = sig.fromAvatar ? `<img src="${sig.fromAvatar}">` : esc((sig.fromName || '🦋')[0]);
+    document.getElementById('local-video').classList.add('hidden');
+    document.getElementById('remote-video').classList.add('hidden');
+    document.getElementById('call-avatar').classList.remove('hidden');
+    document.getElementById('active-actions').classList.add('hidden');
+    document.getElementById('incoming-actions').classList.remove('hidden');
+    document.getElementById('call-screen').classList.remove('hidden');
 
-  peerConnection.ontrack = (e) => {
-    const rv = document.getElementById('remote-video');
-    if (!rv.srcObject) rv.srcObject = new MediaStream();
-    if (!rv.srcObject.getTracks().some(t => t.id === e.track.id)) rv.srcObject.addTrack(e.track);
-    rv.muted = false;
-    rv.play().catch(() => {});
-    if (activeCallIsVideo) document.getElementById('call-top-box').classList.add('video-active');
-    stopRingSound();
-  };
-
-  const onConnOk = () => {
-    if (callWasConnected) return;
-    stopRingSound();
-    startCallTimer();
-    const rv = document.getElementById('remote-video');
-    if (rv && rv.srcObject) rv.play().catch(() => {});
-    if (activeCallIsVideo) document.getElementById('call-top-box').classList.add('video-active');
-  };
-
-  peerConnection.oniceconnectionstatechange = () => {
-    if (!peerConnection) return;
-    const st = peerConnection.iceConnectionState;
-    if (st === 'connected' || st === 'completed') onConnOk();
-    else if (st === 'failed') endCall(false);
-  };
-
-  peerConnection.onconnectionstatechange = () => {
-    if (!peerConnection) return;
-    if (peerConnection.connectionState === 'connected') onConnOk();
-    else if (['failed', 'closed'].includes(peerConnection.connectionState)) endCall(false);
-  };
-}
-
-async function handleIncomingSignalData(chatId, data) {
-  if (!me || !data) return;
-  if (data.type === 'offer') {
-    if (activeCallId || isUserBlocked(data.callerId)) return;
-    activeCallId = data.callId;
-    activeCallChatId = chatId;
-    activeCallPeerId = data.callerId;
-    activeCallIsVideo = !!data.isVideo;
-    incomingOfferPayload = data;
-    pendingIceCandidates = earlyIceBuffer.filter(x => x.callId === data.callId).map(x => x.candidate);
-    earlyIceBuffer = earlyIceBuffer.filter(x => x.callId !== data.callId);
-
-    setupCallUI(data.callerName || 'Входящий вызов', data.callerAvatar || '🦋', !!data.callerAvatar, activeCallIsVideo, true);
-    document.getElementById('call-status').textContent = activeCallIsVideo ? 'Входящий видеозвонок...' : 'Входящий аудиозвонок...';
     startRingSound('incoming');
-    showSysNotification('Входящий звонок Bach 📞', (data.callerName || 'Собеседник') + ' вызывает вас', chatId, true);
-  } else if (data.type === 'answer' && data.callId === activeCallId && peerConnection) {
-    stopRingSound();
-    await peerConnection.setRemoteDescription(new RTCSessionDescription(data.sdp)).catch(() => {});
-    while (pendingIceCandidates.length) {
-      try { await peerConnection.addIceCandidate(new RTCIceCandidate(pendingIceCandidates.shift())); } catch (e) {}
+    startCallSignalPolling();
+    showSysNotification((isVideoCall ? '📹 Видеозвонок от ' : '📞 Звонок от ') + (sig.fromName || 'Bach'), 'Откройте Bach, чтобы ответить', cid, true);
+  } else if (sig.type === 'answer' && pc) {
+    await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
+    while (pendingCandidates.length) {
+      await pc.addIceCandidate(new RTCIceCandidate(pendingCandidates.shift())).catch(() => {});
     }
-    startCallTimer();
-  } else if (data.type === 'ice' && data.candidate) {
-    if (!activeCallId) { earlyIceBuffer.push({ callId: data.callId, candidate: data.candidate }); return; }
-    if (data.callId !== activeCallId) return;
-    if (peerConnection && peerConnection.remoteDescription) {
-      try { await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate)); } catch (e) {}
+  } else if (sig.type === 'candidate') {
+    if (pc && pc.remoteDescription) {
+      await pc.addIceCandidate(new RTCIceCandidate(sig.candidate)).catch(() => {});
     } else {
-      pendingIceCandidates.push(data.candidate);
+      pendingCandidates.push(sig.candidate);
     }
-  } else if (data.type === 'hangup' && data.callId === activeCallId) {
+  } else if (sig.type === 'hangup') {
     endCall(false);
   }
 }
 
-async function acceptIncomingCall() {
-  if (!incomingOfferPayload) return;
-  initAudio(); stopRingSound(); facingMode = 'user';
-  const rv = document.getElementById('remote-video');
-  rv.srcObject = null; rv.muted = false; rv.play().catch(() => {});
+async function acceptCall() {
+  if (!pendingOfferData) return;
+  initAudio();
+  stopRingSound();
+  const { cid, sig } = pendingOfferData;
+  pendingOfferData = null;
 
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: activeCallIsVideo ? { facingMode, width: { ideal: 640 }, height: { ideal: 480 } } : false
-    });
+    const constraints = isVideoCall
+      ? { audio: { echoCancellation: true, noiseSuppression: true }, video: { facingMode: 'user', width: { ideal: 480, max: 640 }, height: { ideal: 360, max: 480 }, frameRate: { ideal: 24, max: 24 } } }
+      : { audio: { echoCancellation: true, noiseSuppression: true }, video: false };
+    localStream = await navigator.mediaDevices.getUserMedia(constraints);
   } catch (err) {
-    alert('Нет доступа к микрофону или камере');
-    return rejectIncomingCall();
+    alert('Нет доступа к микрофону/камере: ' + err.message);
+    return endCall(true);
   }
 
-  document.getElementById('call-incoming-controls').classList.add('hidden');
-  document.getElementById('call-active-controls').classList.remove('hidden');
-  document.getElementById('call-status').textContent = 'Соединение...';
+  document.getElementById('local-video').srcObject = isVideoCall ? localStream : null;
+  document.getElementById('local-video').classList.toggle('hidden', !isVideoCall);
+  document.getElementById('remote-video').classList.toggle('hidden', !isVideoCall);
+  document.getElementById('call-avatar').classList.toggle('hidden', isVideoCall);
+  document.getElementById('incoming-actions').classList.add('hidden');
+  document.getElementById('active-actions').classList.remove('hidden');
 
-  if (activeCallIsVideo) {
-    const lv = document.getElementById('local-video');
-    lv.srcObject = localStream; lv.classList.remove('hidden'); lv.play().catch(() => {});
+  setupPeerConnection(cid, sig.fromId);
+  await pc.setRemoteDescription(new RTCSessionDescription(sig.sdp));
+  while (pendingCandidates.length) {
+    await pc.addIceCandidate(new RTCIceCandidate(pendingCandidates.shift())).catch(() => {});
   }
-
-  createPeerConnection();
-  localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
-  await peerConnection.setRemoteDescription(new RTCSessionDescription(incomingOfferPayload.sdp));
-  while (pendingIceCandidates.length) {
-    try { await peerConnection.addIceCandidate(new RTCIceCandidate(pendingIceCandidates.shift())); } catch (e) {}
-  }
-  const answer = await peerConnection.createAnswer();
-  await peerConnection.setLocalDescription(answer);
-  await sendCallSignal(activeCallChatId, activeCallPeerId, { type: 'answer', callId: activeCallId, sdp: answer });
-  incomingOfferPayload = null;
+  const answer = await pc.createAnswer();
+  await pc.setLocalDescription(answer);
+  await sendCallSignal(sig.fromId, cid, { type: 'answer', sdp: answer });
 }
-
-async function rejectIncomingCall() {
+function endCall(notifyPeer = true) {
   stopRingSound();
-  if (activeCallChatId && activeCallId) {
-    await sendCallSignal(activeCallChatId, activeCallPeerId, { type: 'hangup', callId: activeCallId });
-  }
-  endCall(false);
-}
+  stopCallSignalPolling();
+  if (callTimerInt) { clearInterval(callTimerInt); callTimerInt = null; }
+  callSeconds = 0;
 
-function setupCallUI(name, avatar, isImg, isVideo, isIncoming) {
-  document.getElementById('call-top-box').classList.remove('video-active');
-  document.getElementById('call-peer-name').textContent = name;
-  document.getElementById('call-avatar').innerHTML = isImg ? `<img src="${avatar}">` : esc(avatar);
-  document.getElementById('btn-cam').classList.toggle('hidden', !isVideo);
-  document.getElementById('btn-flip').classList.toggle('hidden', !isVideo);
-  document.getElementById('btn-screen').classList.toggle('hidden', !isVideo);
-  document.getElementById('btn-mute').classList.remove('off');
-  document.getElementById('btn-cam').classList.remove('off');
-  const lv = document.getElementById('local-video');
-  if (isVideo && localStream) { lv.srcObject = localStream; lv.classList.remove('hidden'); lv.play().catch(() => {}); }
-  else lv.classList.add('hidden');
-  document.getElementById('call-incoming-controls').classList.toggle('hidden', !isIncoming);
-  document.getElementById('call-active-controls').classList.toggle('hidden', isIncoming);
-  document.getElementById('call-overlay').classList.remove('hidden');
+  if (notifyPeer && callPeerId && callChatId) {
+    sendCallSignal(callPeerId, callChatId, { type: 'hangup' });
+  }
+
+  if (pc) {
+    try { pc.close(); } catch (e) {}
+    pc = null;
+  }
+  if (localStream) {
+    localStream.getTracks().forEach(t => t.stop());
+    localStream = null;
+  }
+
+  const locVid = document.getElementById('local-video');
+  const remVid = document.getElementById('remote-video');
+  const remAud = document.getElementById('remote-audio');
+  if (locVid) locVid.srcObject = null;
+  if (remVid) remVid.srcObject = null;
+  if (remAud) remAud.srcObject = null;
+
+  pendingOfferData = null;
+  pendingCandidates = [];
+  isScreenSharing = false;
+  callChatId = null;
+  callPeerId = null;
+
+  const muteBtn = document.getElementById('btn-mute');
+  const camBtn = document.getElementById('btn-cam');
+  if (muteBtn) muteBtn.style.opacity = '1';
+  if (camBtn) camBtn.style.opacity = '1';
+  document.getElementById('call-screen').classList.add('hidden');
 }
 
 function startCallTimer() {
-  if (callTimerInterval) return;
-  callWasConnected = true;
-  let sec = 0;
-  document.getElementById('call-status').textContent = '00:00';
-  callTimerInterval = setInterval(() => {
-    sec++;
-    document.getElementById('call-status').textContent =
-      String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+  if (callTimerInt) return;
+  callSeconds = 0;
+  const stEl = document.getElementById('call-status');
+  if (stEl) stEl.textContent = '00:00';
+  callTimerInt = setInterval(() => {
+    callSeconds++;
+    if (stEl) {
+      stEl.textContent = String(Math.floor(callSeconds / 60)).padStart(2, '0') + ':' + String(callSeconds % 60).padStart(2, '0');
+    }
   }, 1000);
 }
 
 function toggleMute() {
   if (!localStream) return;
-  isMuted = !isMuted;
-  localStream.getAudioTracks().forEach(t => t.enabled = !isMuted);
-  document.getElementById('btn-mute').classList.toggle('off', isMuted);
+  const track = localStream.getAudioTracks()[0];
+  if (!track) return;
+  track.enabled = !track.enabled;
+  const btn = document.getElementById('btn-mute');
+  if (btn) btn.style.opacity = track.enabled ? '1' : '0.45';
 }
 
 function toggleCam() {
   if (!localStream) return;
-  isCamOff = !isCamOff;
-  localStream.getVideoTracks().forEach(t => t.enabled = !isCamOff);
-  document.getElementById('btn-cam').classList.toggle('off', isCamOff);
+  const track = localStream.getVideoTracks()[0];
+  if (!track) return;
+  track.enabled = !track.enabled;
+  const btn = document.getElementById('btn-cam');
+  if (btn) btn.style.opacity = track.enabled ? '1' : '0.45';
 }
 
-async function shareScreenInCall() {
-  if (!peerConnection || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-    return alert('Демонстрация экрана не поддерживается этим браузером.');
-  }
+async function switchCamera() {
+  if (!localStream || !isVideoCall || !pc) return;
+  usingFrontCam = !usingFrontCam;
   try {
-    const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-    const screenTrack = screenStream.getVideoTracks()[0];
-    const sender = peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
-    if (sender) await sender.replaceTrack(screenTrack);
-    document.getElementById('local-video').srcObject = screenStream;
-    screenTrack.onended = async () => {
-      if (localStream) {
-        const camTrack = localStream.getVideoTracks()[0];
-        if (sender && camTrack) await sender.replaceTrack(camTrack);
-        document.getElementById('local-video').srcObject = localStream;
-      }
-    };
-  } catch (e) {}
-}
-
-async function flipCamera() {
-  if (!localStream || !activeCallIsVideo) return;
-  facingMode = facingMode === 'user' ? 'environment' : 'user';
-  try {
-    const newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode } });
+    const newStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: usingFrontCam ? 'user' : 'environment', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 24 } }
+    });
     const newTrack = newStream.getVideoTracks()[0];
     const oldTrack = localStream.getVideoTracks()[0];
-    if (peerConnection) {
-      const sender = peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
-      if (sender) await sender.replaceTrack(newTrack);
-    }
+    const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+    if (sender && newTrack) await sender.replaceTrack(newTrack);
     if (oldTrack) { oldTrack.stop(); localStream.removeTrack(oldTrack); }
-    localStream.addTrack(newTrack);
+    if (newTrack) localStream.addTrack(newTrack);
     document.getElementById('local-video').srcObject = localStream;
   } catch (e) {}
 }
 
-async function endCall(notifyPeer) {
-  stopRingSound();
-  const savedChatId = callLogChatId || activeCallChatId;
-  const wasOut = isOutgoingCall, wasConn = callWasConnected, wasVid = callLogIsVideo || activeCallIsVideo;
-
-  if (notifyPeer && activeCallChatId && activeCallId) {
-    sendCallSignal(activeCallChatId, activeCallPeerId, { type: 'hangup', callId: activeCallId }).catch(() => {});
+async function toggleScreenShare() {
+  if (!pc || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    return alert('Демонстрация экрана не поддерживается на этом устройстве.');
   }
-  if (savedChatId) setTimeout(() => cleanupCallSignals(savedChatId), 1500);
-
-  if (wasOut && savedChatId && activeCallId) {
-    const now = new Date();
-    const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
-    const logText = wasConn ? (wasVid ? '📹 Видеозвонок завершён' : '📞 Аудиозвонок завершён') : (wasVid ? '📵 Пропущенный видеозвонок' : '📵 Пропущенный аудиозвонок');
-    const logMsg = {
-      id: 'm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-      chat_id: savedChatId, sender_id: me.id, sender_name: me.name, sender_avatar: me.avatar || '',
-      text: logText, media: '', media_type: '', file_name: '', time, edited: false, reactions: {}, created_at: Date.now()
-    };
-    knownMsgIds.add(logMsg.id);
-    messages.push(logMsg);
-    if (currentChat && currentChat.id === savedChatId && typeof renderMessages === 'function') renderMessages(true);
-    if (typeof renderChatList === 'function') renderChatList();
-    sbFetch('bach_messages', { method: 'POST', body: JSON.stringify(logMsg) }).catch(() => {});
-  }
-
-  clearInterval(callTimerInterval); callTimerInterval = null;
-  clearTimeout(offerRetryTimer); offerRetryTimer = null;
-  if (peerConnection) { peerConnection.close(); peerConnection = null; }
-  if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
-  document.getElementById('remote-video').srcObject = null;
-  document.getElementById('local-video').srcObject = null;
-  document.getElementById('call-overlay').classList.add('hidden');
-  activeCallId = null; activeCallChatId = null; activeCallPeerId = null; incomingOfferPayload = null;
-  pendingIceCandidates = []; callWasConnected = false; isOutgoingCall = false; callLogChatId = null;
+  try {
+    if (!isScreenSharing) {
+      const scrStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      const scrTrack = scrStream.getVideoTracks()[0];
+      const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+      if (sender) await sender.replaceTrack(scrTrack);
+      isScreenSharing = true;
+      scrTrack.onended = () => { if (isScreenSharing) toggleScreenShare(); };
+    } else {
+      isScreenSharing = false;
+      usingFrontCam = !usingFrontCam;
+      await switchCamera();
+    }
+  } catch (e) {}
 }
 
-
-// Быстрая проверка входящих звонков каждые 2 сек
+// Фоновая проверка входящих вызовов (работает только когда нет активного звонка)
 setInterval(async () => {
-  if (!me || activeCallId || !navigator.onLine) return;
+  if (!me || !me.id || pc || !document.getElementById('call-screen').classList.contains('hidden')) return;
   try {
-    const sigs = await sbFetch(
-      'bach_messages?media_type=eq.call_signal&order=created_at.desc&limit=25'
-    );
-    if (!Array.isArray(sigs)) return;
-    sigs.reverse();
-    for (const m of sigs) {
-      if (!knownMsgIds.has(m.id) && m.sender_id !== me.id && m.chat_id && m.chat_id.includes(me.id) && Math.abs(Date.now() - (m.created_at || 0)) < 60000) {
-        knownMsgIds.add(m.id);
-        handleIncomingSignalData(m.chat_id, JSON.parse(m.text));
+    const since = Date.now() - 25000;
+    const rows = await sbFetch(`bach_messages?select=id,chat_id,sender_id,text,created_at&media_type=eq.call_signal&created_at=gt.${since}&order=created_at.desc&limit=5`);
+    if (!Array.isArray(rows)) return;
+    for (const m of rows) {
+      if (seenSignalIds.has(m.id)) continue;
+      seenSignalIds.add(m.id);
+      if (m.sender_id !== me.id && m.chat_id && m.chat_id.includes(me.id)) {
+        try { handleIncomingSignalData(m.chat_id, JSON.parse(m.text)); } catch (e) {}
       }
     }
   } catch (e) {}
-}, 2000);
+}, 3500);

@@ -1,16 +1,28 @@
-// --- ВИДЕОКРУЖОЧКИ (ПЛАВНАЯ ЗАПИСЬ И НАДЁЖНОЕ СОХРАНЕНИЕ) ---
+// --- ВИДЕОКРУЖОЧКИ (ПЛАВНАЯ ЗАПИСЬ, БЕЗ ЛАГОВ И ДЛЯ СТАТУСА) ---
 let circleRecorder = null;
 let circleChunks = [];
 let circleStream = null;
 let circleTimerInt = null;
 let circleCanceled = false;
 let isCircleBusy = false;
+let circleTargetMode = 'chat';
+let pendingStoryCircleBlob = null;
+let pendingStoryCircleExt = 'webm';
 
 function toggleVideoCirclePlay(e, wrapEl) {
   e.stopPropagation();
   const vid = wrapEl.querySelector('video');
   const badge = wrapEl.querySelector('.circle-badge');
   if (!vid) return;
+
+  document.querySelectorAll('.video-circle').forEach(other => {
+    if (other !== vid && !other.paused) {
+      other.pause();
+      const b = other.parentElement && other.parentElement.querySelector('.circle-badge');
+      if (b) b.textContent = '▶️ Смотреть';
+    }
+  });
+
   if (vid.paused) {
     vid.muted = false;
     vid.play().catch(() => {});
@@ -21,16 +33,23 @@ function toggleVideoCirclePlay(e, wrapEl) {
   }
 }
 
-async function startCircleRec() {
-  if (!currentChat || isCircleBusy) return;
+function startStoryCircleRec() {
+  startCircleRec('story');
+}
+
+async function startCircleRec(targetMode = 'chat') {
+  if (targetMode === 'chat' && !currentChat) return;
+  if (isCircleBusy) return;
+  circleTargetMode = targetMode;
   initAudio();
+
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     return alert('Камера не поддерживается вашим устройством.');
   }
   try {
     isCircleBusy = true;
     circleStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } },
+      video: { facingMode: 'user', width: { ideal: 360, max: 480 }, height: { ideal: 360, max: 480 }, frameRate: { ideal: 24, max: 30 } },
       audio: { echoCancellation: true, noiseSuppression: true }
     });
     circleCanceled = false;
@@ -40,14 +59,14 @@ async function startCircleRec() {
     prev.srcObject = circleStream;
     await prev.play().catch(() => {});
     document.getElementById('circle-rec-overlay').classList.remove('hidden');
-    if (typeof sendTypingStatus === 'function') sendTypingStatus('circle');
+    if (circleTargetMode === 'chat' && typeof sendTypingStatus === 'function') sendTypingStatus('circle');
 
     const vMime = (window.MediaRecorder && MediaRecorder.isTypeSupported)
       ? (MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4'
         : (MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus') ? 'video/webm;codecs=vp8,opus'
           : (MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : ''))) : '';
     const vExt = vMime.includes('mp4') ? 'mp4' : 'webm';
-    const cOpts = { videoBitsPerSecond: 320000, audioBitsPerSecond: 32000 };
+    const cOpts = { videoBitsPerSecond: 240000, audioBitsPerSecond: 24000 };
     if (vMime) cOpts.mimeType = vMime;
 
     try {
@@ -78,6 +97,16 @@ async function startCircleRec() {
       const blob = new Blob(chunksCopy, { type: finalType });
       if (blob.size < 500) return;
 
+      if (circleTargetMode === 'story') {
+        pendingStoryCircleBlob = blob;
+        pendingStoryCircleExt = vExt;
+        const fileInp = document.getElementById('story-file');
+        if (fileInp) fileInp.value = '';
+        const prevLbl = document.getElementById('story-media-preview');
+        if (prevLbl) prevLbl.textContent = '🎥 Видеокружочек записан! Нажмите «Опубликовать»';
+        return;
+      }
+
       const localUrl = URL.createObjectURL(blob);
       const targetChat = { ...currentChat };
       const now = new Date();
@@ -99,6 +128,7 @@ async function startCircleRec() {
         const cloudUrl = await uploadToStorage(blob, vExt);
         instantMsg.media = cloudUrl;
         instantMsg._queued = false;
+        URL.revokeObjectURL(localUrl);
         const dbMsg = { ...instantMsg, media: cloudUrl };
         delete dbMsg._queued;
         await sbFetch('bach_messages', { method: 'POST', body: JSON.stringify(dbMsg) });
@@ -111,12 +141,12 @@ async function startCircleRec() {
       }
     };
 
-    circleRecorder.start(1000);
+    circleRecorder.start(500);
     let sec = 0;
     document.getElementById('circle-timer').textContent = '00:00';
     circleTimerInt = setInterval(() => {
       sec++;
-      if (sec % 2 === 0 && typeof sendTypingStatus === 'function') sendTypingStatus('circle');
+      if (sec % 2 === 0 && circleTargetMode === 'chat' && typeof sendTypingStatus === 'function') sendTypingStatus('circle');
       document.getElementById('circle-timer').textContent =
         String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
       if (sec >= 20) stopAndSendCircle();
@@ -145,7 +175,6 @@ function cancelCircleRec() {
   circleCanceled = true;
   stopAndSendCircle();
 }
-
 // --- ГОЛОСОВЫЕ СООБЩЕНИЯ И РЕЖИМ КНОПКИ ---
 let mediaRecorder = null;
 let audioChunks = [];
@@ -190,7 +219,7 @@ async function handleSendOrVoice() {
   if (isRecording) return stopAndSendVoice();
   const txt = document.getElementById('msg-input').value.trim();
   if (txt) await sendText();
-  else if (recordMode === 'circle') await startCircleRec();
+  else if (recordMode === 'circle') await startCircleRec('chat');
   else await startVoiceRec();
 }
 
@@ -246,6 +275,7 @@ async function startVoiceRec() {
       try {
         const cloudUrl = await uploadToStorage(blob, ext);
         instantMsg.media = cloudUrl;
+        URL.revokeObjectURL(localUrl);
         await sbFetch('bach_messages', { method: 'POST', body: JSON.stringify({ ...instantMsg }) });
         if (currentChat && currentChat.id === targetChat.id) renderMessages(true);
         if (targetChat.type === 'private' && targetChat.peerId && typeof sendBackgroundPush === 'function') {
@@ -292,7 +322,6 @@ function stopAndSendVoice() {
 }
 
 function cancelVoiceRec() { if (!isRecording) return; voiceCanceled = true; stopAndSendVoice(); }
-
 // --- ФАЙЛЫ, ПРОСМОТР ФОТО И СТИКЕРЫ ---
 async function handleFileUpload(e) {
   const file = e.target.files[0];
@@ -346,7 +375,6 @@ function getAnimStickerUrl(id) {
   }
   return NOTO_BASE + '1f98b/512.webp';
 }
-
 
 function toggleStickers() {
   const drawer = document.getElementById('sticker-drawer');
