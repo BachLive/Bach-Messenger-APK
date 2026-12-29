@@ -267,20 +267,31 @@ function setTab(tab, el) {
   if (el) el.classList.add('active');
   renderChatList(true);
 }
-// --- 4. 24-ЧАСОВЫЕ СТАТУСЫ (ФОТО, ВИДЕО И ВИДЕОКРУЖКИ) ---
+// --- 4. 24-ЧАСОВЫЕ СТАТУСЫ (ГРУППИРОВКА ПО ПОЛЬЗОВАТЕЛЮ И СТРАНИЧКИ) ---
 let lastStoriesHash = '';
+let viewingUserStories = [];
+let viewingStoryIdx = 0;
 let viewingStoryObj = null;
 
 function renderStories() {
   const bar = document.getElementById('stories-bar');
-  const hash = JSON.stringify(statuses.map(s => [s.id, s.user_name, s.text, s.media_type]));
+  const hash = JSON.stringify(statuses.map(s => [s.id, s.user_id, s.user_name, s.text, s.media_type]));
   if (hash === lastStoriesHash) return;
   lastStoriesHash = hash;
 
-  let html = `<div class="story-item" onclick="openStoryCreator()"><div class="story-ring add"><div class="story-inner">+</div></div><div class="story-name">Мой статус</div></div>`;
+  const byUser = new Map();
   statuses.forEach(st => {
-    const av = st.user_avatar ? `<img src="${st.user_avatar}" loading="lazy" decoding="async">` : (st.user_name || '🦋')[0];
-    html += `<div class="story-item" onclick='viewStory(${JSON.stringify(st).replace(/'/g, "&#39;")})'><div class="story-ring"><div class="story-inner">${av}</div></div><div class="story-name">${esc(st.user_name || 'Участник')}</div></div>`;
+    const uid = st.user_id || st.user_name || 'unknown';
+    if (!byUser.has(uid)) byUser.set(uid, []);
+    byUser.get(uid).push(st);
+  });
+
+  let html = `<div class="story-item" onclick="openStoryCreator()"><div class="story-ring add"><div class="story-inner">+</div></div><div class="story-name">Мой статус</div></div>`;
+  byUser.forEach((list, uid) => {
+    const latest = list[0];
+    const av = latest.user_avatar ? `<img src="${latest.user_avatar}" loading="lazy" decoding="async">` : (latest.user_name || '🦋')[0];
+    const countMark = list.length > 1 ? ` (${list.length})` : '';
+    html += `<div class="story-item" onclick='openUserStories(${JSON.stringify(uid)})'><div class="story-ring"><div class="story-inner">${av}</div></div><div class="story-name">${esc((latest.user_name || 'Участник') + countMark)}</div></div>`;
   });
   bar.innerHTML = html;
 }
@@ -306,15 +317,61 @@ function onStoryFilePicked(inp) {
   if (prev) prev.textContent = (isVid ? '🎬 Выбрано видео: ' : '🖼 Выбрано фото: ') + file.name;
 }
 
-function viewStory(st) {
+function openUserStories(uid) {
+  const list = statuses
+    .filter(s => (s.user_id || s.user_name || 'unknown') === uid)
+    .slice()
+    .sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+  if (!list.length) return;
+  viewingUserStories = list;
+  viewingStoryIdx = 0;
+  renderStorySlide();
+  openModal('view-story-modal');
+}
+
+function nextStorySlide() {
+  if (viewingStoryIdx + 1 < viewingUserStories.length) {
+    viewingStoryIdx++;
+    renderStorySlide();
+  } else {
+    closeViewStory();
+  }
+}
+
+function prevStorySlide() {
+  if (viewingStoryIdx > 0) {
+    viewingStoryIdx--;
+    renderStorySlide();
+  }
+}
+function renderStorySlide() {
+  const st = viewingUserStories[viewingStoryIdx];
+  if (!st) return closeViewStory();
   viewingStoryObj = st;
-  document.getElementById('vs-author').textContent = st.user_name || 'Статус';
+
+  const total = viewingUserStories.length;
+  document.getElementById('vs-author').textContent = (st.user_name || 'Статус') + (total > 1 ? ` (${viewingStoryIdx + 1}/${total})` : '');
   document.getElementById('vs-text').textContent = st.text || '';
+
+  const modalBox = document.querySelector('#view-story-modal .modal');
+  let segBar = document.getElementById('vs-segments');
+  if (!segBar && modalBox) {
+    segBar = document.createElement('div');
+    segBar.id = 'vs-segments';
+    segBar.className = 'story-segments';
+    modalBox.querySelector('.modal-head').insertAdjacentElement('afterend', segBar);
+  }
+  if (segBar) {
+    segBar.innerHTML = total > 1
+      ? viewingUserStories.map((_, i) => `<div class="story-seg ${i < viewingStoryIdx ? 'done' : (i === viewingStoryIdx ? 'active' : '')}" onclick="viewingStoryIdx=${i};renderStorySlide()"></div>`).join('')
+      : '';
+  }
+
   const img = document.getElementById('vs-img');
   const vid = document.getElementById('vs-video');
-
   img.classList.add('hidden');
   img.src = '';
+  img.onclick = nextStorySlide;
   if (vid) {
     vid.pause();
     vid.src = '';
@@ -336,7 +393,17 @@ function viewStory(st) {
   const isMine = me && st.user_id === me.id;
   document.getElementById('vs-delete-btn').classList.toggle('hidden', !isMine);
   document.getElementById('vs-react-row').classList.toggle('hidden', isMine);
-  openModal('view-story-modal');
+
+  const closeBtn = document.querySelector('#view-story-modal .btn-primary');
+  if (closeBtn) {
+    if (viewingStoryIdx + 1 < total) {
+      closeBtn.textContent = 'Дальше ➔';
+      closeBtn.onclick = nextStorySlide;
+    } else {
+      closeBtn.textContent = 'Закрыть';
+      closeBtn.onclick = closeViewStory;
+    }
+  }
 }
 
 function closeViewStory() {
@@ -348,6 +415,7 @@ function closeViewStory() {
   }
   closeModal('view-story-modal');
 }
+
 async function reactToStory(emoji) {
   if (!viewingStoryObj || !me || viewingStoryObj.user_id === me.id) return;
   const targetUser = users.find(u => u.id === viewingStoryObj.user_id);
@@ -372,11 +440,16 @@ async function reactToStory(emoji) {
 async function deleteCurrentStory() {
   if (!viewingStoryObj || !me || viewingStoryObj.user_id !== me.id) return;
   const delId = viewingStoryObj.id;
-  viewingStoryObj = null;
   statuses = statuses.filter(s => s.id !== delId);
+  viewingUserStories = viewingUserStories.filter(s => s.id !== delId);
   saveCachedData();
-  closeViewStory();
   renderStories();
+  if (viewingUserStories.length > 0) {
+    if (viewingStoryIdx >= viewingUserStories.length) viewingStoryIdx = viewingUserStories.length - 1;
+    renderStorySlide();
+  } else {
+    closeViewStory();
+  }
   try { await sbFetch('bach_statuses?id=eq.' + encodeURIComponent(delId), { method: 'DELETE' }); } catch (e) {}
 }
 
@@ -982,17 +1055,49 @@ async function pushMessage(payload) {
     playSendSound();
   }
 
-  if (currentChat.type === 'ai' && payload.text) {
-    setTimeout(() => {
+    if (currentChat.type === 'ai' && payload.text) {
+    const aiChatId = currentChat.id;
+    const subEl = document.getElementById('cv-sub');
+    if (subEl) { subEl.textContent = '🤖 Bach AI думает...'; subEl.style.color = '#f472b6'; }
+
+    const history = messages
+      .filter(m => m.chat_id === aiChatId && m.text)
+      .slice(-10)
+      .map(m => ({ role: m.sender_id === 'bach_ai' ? 'assistant' : 'user', content: m.text }));
+
+    try {
+      const res = await fetch(SB_URL + '/functions/v1/bach-ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'apikey': SB_KEY, 'Authorization': 'Bearer ' + getAuthToken() },
+        body: JSON.stringify({ history })
+      });
+      const data = await res.json();
+      const replyText = (data && data.reply) ? data.reply : generateBachAiReply(payload.text);
+      const nowR = new Date();
+      const timeR = String(nowR.getHours()).padStart(2, '0') + ':' + String(nowR.getMinutes()).padStart(2, '0');
+
       messages.push({
-        id: 'ai_' + Date.now(), chat_id: currentChat.id, sender_id: 'bach_ai', sender_name: 'Bach AI 🤖',
+        id: 'ai_' + Date.now(), chat_id: aiChatId, sender_id: 'bach_ai', sender_name: 'Bach AI 🤖',
+        sender_avatar: '', text: replyText, media: '', media_type: '',
+        file_name: '', time: timeR, edited: false, reactions: {}, created_at: Date.now()
+      });
+      saveCachedData();
+      if (currentChat && currentChat.id === aiChatId) renderMessages(true);
+      playMsgSound();
+    } catch (e) {
+      messages.push({
+        id: 'ai_' + Date.now(), chat_id: aiChatId, sender_id: 'bach_ai', sender_name: 'Bach AI 🤖',
         sender_avatar: '', text: generateBachAiReply(payload.text), media: '', media_type: '',
         file_name: '', time, edited: false, reactions: {}, created_at: Date.now()
       });
       saveCachedData();
-      if (currentChat && currentChat.type === 'ai') renderMessages(true);
-      playMsgSound();
-    }, 450);
+      if (currentChat && currentChat.id === aiChatId) renderMessages(true);
+    } finally {
+      if (subEl && currentChat && currentChat.id === aiChatId) {
+        subEl.style.color = '';
+        subEl.textContent = currentChat.sub;
+      }
+    }
     return;
   }
 

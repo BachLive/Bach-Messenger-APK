@@ -216,4 +216,19 @@ header { background: var(--panel); padding: 11px 14px; display: flex; align-item
   gap: 8px;
   margin-bottom: 12px;
 }
+/* Полоски-странички внутри статуса */
+.story-segments {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.story-seg {
+  flex: 1;
+  height: 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+}
+.story-seg.done { background: rgba(255, 255, 255, 0.7); }
+.story-seg.active { background: #ec4899; box-shadow: 0 0 8px #ec4899; }
 
